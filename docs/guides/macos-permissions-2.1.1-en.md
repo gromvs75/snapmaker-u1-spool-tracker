@@ -7,7 +7,7 @@ Extract the app and move `Snapmaker-Tracker.app` to a permanent location, such a
 Tracker uses macOS accessibility access to read toolhead choices in **Print Preprocessing** in **Snapmaker Orca 2.4.1**. This updates the forecast for the selected physical T0–T3 heads, including the individual components of a mix.
 
 1. Open **Apple menu → System Settings → Privacy & Security**.
-2. Open the accessibility/control permission panel. In the Russian macOS 27.2.1 interface it is labelled **«Управление устройством и доступ к данным»**; other versions use **Accessibility**. The exact label varies by macOS version.
+2. Open **Accessibility** or **Device Control and Data Access**, depending on your macOS version.
 3. Click **+**, select the installed `Snapmaker-Tracker.app`, and enable access. If macOS offers access to selected apps, choose **Snapmaker Orca**. Verify the result below; the newer restricted-app permission mode has not been tested on every macOS version.
 4. With the printer idle, slice in Orca and open **Print Preprocessing**. Use the same printer name in Orca and Tracker. Keep Orca in the foreground and change the head selected for a material.
 5. Tracker should show the **Orca assignments** forecast source and move the required grams to the selected T0–T3 head. No print needs to be sent for this check.

@@ -21,7 +21,7 @@ The beta.12 base was tested on a real U1/macOS for normal completion and cancell
 
 ## Mac permissions after installation or update
 
-Grant access to the installed `Snapmaker-Tracker.app` in **System Settings → Privacy & Security → Accessibility** (labelled **«Управление устройством и доступ к данным»** in the Russian macOS 27.2.1 interface). After replacing an ad-hoc signed build, remove and re-add its permission entry if Tracker still reports missing access. [English steps](docs/guides/macos-permissions-2.1.1-en.md) · [Пошаговая инструкция на русском](docs/guides/macos-permissions-2.1.1-ru.md)
+Grant access to the installed `Snapmaker-Tracker.app` in **System Settings → Privacy & Security → Accessibility** (or **Device Control and Data Access**, depending on your macOS version). After replacing an ad-hoc signed build, remove and re-add its permission entry if Tracker still reports missing access. [English steps](docs/guides/macos-permissions-2.1.1-en.md) · [Пошаговая инструкция на русском](docs/guides/macos-permissions-2.1.1-ru.md)
 
 ## Preview selected toolheads before printing on Mac
 

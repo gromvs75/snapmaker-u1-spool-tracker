@@ -6,8 +6,8 @@ Track filament on the four U1 toolheads, compare spool balances with estimated u
 
 | Release | Downloads | Setup |
 | --- | --- | --- |
-| **2.1.1 stable** | [macOS Apple Silicon and Windows x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.1.1) | [English](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.1.1/Tracker-2.1.1-Guide-EN.md) · [Русский](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.1.1/Tracker-2.1.1-Guide-RU.md) |
-| **1.3.3 previous stable** | [macOS Apple Silicon and Windows x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v1.3.3) | [English](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/en.md) · [Русский](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/ru.md) |
+| **2.1.1 stable** | [macOS Apple Silicon and Windows x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.1.1) | [English](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.1.1/Tracker-2.1.1-Guide-EN.md) · [Russian](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.1.1/Tracker-2.1.1-Guide-RU.md) |
+| **1.3.3 previous stable** | [macOS Apple Silicon and Windows x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v1.3.3) | [English](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/en.md) · [Russian](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/ru.md) |
 
 ## Print from your phone with 2.1.1
 
@@ -21,7 +21,7 @@ The beta.12 base was tested on a real U1/macOS for normal completion and cancell
 
 ## Mac permissions after installation or update
 
-Grant access to the installed `Snapmaker-Tracker.app` in **System Settings → Privacy & Security → Accessibility** (or **Device Control and Data Access**, depending on your macOS version). After replacing an ad-hoc signed build, remove and re-add its permission entry if Tracker still reports missing access. [English steps](docs/guides/macos-permissions-2.1.1-en.md) · [Пошаговая инструкция на русском](docs/guides/macos-permissions-2.1.1-ru.md)
+Grant access to the installed `Snapmaker-Tracker.app` in **System Settings → Privacy & Security → Accessibility** (or **Device Control and Data Access**, depending on your macOS version). After replacing an ad-hoc signed build, remove and re-add its permission entry if Tracker still reports missing access. [English steps](docs/guides/macos-permissions-2.1.1-en.md) · [Russian translation](docs/guides/macos-permissions-2.1.1-ru.md)
 
 ## Preview selected toolheads before printing on Mac
 
@@ -43,7 +43,7 @@ Save the preset, **select it in the current project**, and slice again. Check th
 
 ## Documentation and feedback
 
-- [Spoolman setup for 1.3.3 in English](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/spoolman-en.md) · [На русском](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/spoolman-ru.md)
+- [Spoolman setup for 1.3.3 in English](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/spoolman-en.md) · [Russian translation](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v1.3.3/docs/guides/spoolman-ru.md)
 - [Developer guide](docs/development.md) · [Release history](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases) · [Report a problem](https://github.com/gromvs75/snapmaker-u1-spool-tracker/issues)
 
 Source is in `src/`, tests in `tests/`, guides in `docs/`, packaging in `packaging/`, and simulators in `dev/`. The release tags identify the source for each package. [MIT license](LICENSE)

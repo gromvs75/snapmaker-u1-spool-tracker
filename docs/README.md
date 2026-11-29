@@ -1,11 +1,18 @@
 # Documentation
 
-## Tracker 2.1.1 beta
+## Current: Tracker 2.1.1 stable
+
+- [Mac and Windows downloads](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.1.1)
+- [English user guide](guides/Tracker-2.1.1-Guide-EN.md) · [Русская инструкция](guides/Tracker-2.1.1-Guide-RU.md)
+- Mac permissions: [English](guides/macos-permissions-2.1.1-en.md) · [Управление устройством и доступ к данным](guides/macos-permissions-2.1.1-ru.md)
+- [Feature overview and verification limits](releases/2.1.1-forum-update-en.md)
+
+## Previous: Tracker 2.1.1 beta
 
 - [English user guide](guides/Tracker-2.1-Beta-Guide-EN.md) · [Русская инструкция](guides/Tracker-2.1-Beta-Guide-RU.md)
 - [Release notes](releases/2.1.1-beta.1.md)
 
-## Current: 1.3.2
+## Previous: 1.3.2
 
 - [Spoolman integration (RU)](guides/spoolman-ru.md) · [English](guides/spoolman-en.md)
 - [1.3.2 release notes](releases/1.3.2.md)
@@ -18,7 +25,7 @@
 - [Русская инструкция](guides/ru.md)
 - [Release notes and validation](releases/1.2.1.md)
 - [Development, tests and desktop builds](development.md)
-- [Windows offline testing](../dev/windows_slice_check/README_RU.md) — **Windows GUI and real Snorca slicing remain untested**.
+- [Windows offline testing](../dev/windows_slice_check/README_RU.md) — historical coverage for 1.x; current Windows coverage is in the 2.1.1 release reports.
 
 ## Spoolman test builds
 
@@ -49,3 +56,4 @@ The following are archived preparation texts for 1.2 beta; they are not instruct
 - [GitHub release copy](release-1.2-beta/GITHUB_RELEASE_EN.md)
 
 [Back to the project](../README.md)
+

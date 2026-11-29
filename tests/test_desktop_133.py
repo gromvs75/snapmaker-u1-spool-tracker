@@ -140,7 +140,7 @@ def test_published_inventory_forms_lost_response_assignment_and_exact_edits(tmp_
             page.wait_for_function("document.querySelector('#spools-table input').value==='124.987'")
             assert owner.call('library_snapshot')['spools'][0]['remaining_mg']==124987
             page.get_by_role('button',name='Головки T0–T3',exact=True).click()
-            page.locator('select[name=slot_1]').select_option(sid)
+            page.locator('#spool-picker-slot_1').click();page.locator(f'#spool-picker-slot_1-options [data-value="{sid}"]').click()
             with page.expect_response('**/api/desktop/slots') as response:page.locator('#slots-form button[type=submit]').click()
             assert response.value.ok
             page.wait_for_function("document.querySelector('.uid-inventory-assignments').textContent.includes('Printer a · T0')")
@@ -196,7 +196,7 @@ def test_two_printer_context_and_preupload_forecast_preserve_viewed_plate(bench,
             page.goto(f'http://127.0.0.1:{server.server_port}/desktop')
             page.locator('#uid-history-dialog[open]').wait_for();page.get_by_role('button',name='Закрыть',exact=True).click()
             page.locator('#forecast-plate').select_option(first_source)
-            page.wait_for_function("document.getElementById('forecast-status').textContent.includes('Сверьте головки в окне подготовки Orca')")
+            page.wait_for_function("document.querySelector('.forecast-mapping').textContent==='По нарезке · исходные головки'")
             page.locator('#desktop-forecast-details summary').click()
             assert 'Test project · .42.0.gcode' in page.locator('#desktop-forecast-source').inner_text()
             page.locator('#nav-spools').click()
@@ -214,7 +214,7 @@ def test_two_printer_context_and_preupload_forecast_preserve_viewed_plate(bench,
             assert 'Printer B job' in page.locator('#view-history').inner_text()
             assert 'job.gcode' not in page.locator('#view-history').inner_text()
             page.locator('#nav-overview').click();page.locator('#forecast-plate').select_option(second_source)
-            assert 'Сверьте головки в окне подготовки Orca' in page.locator('#forecast-status').inner_text()
+            assert 'Материал 2 · 20 гр. → T1' in page.locator('#desktop-forecast-materials').inner_text()
             assert '299' in page.locator('.head-remaining').nth(1).inner_text()
             # A late old reply/failure cannot overwrite a newer rendered result.
             for failure in (False,True):
@@ -233,22 +233,22 @@ def test_two_printer_context_and_preupload_forecast_preserve_viewed_plate(bench,
                     try{const old=refreshSliceForecast(false);await refreshSliceForecast(false);release();await old}
                     finally{window.fetch=original}
                 }''',failure)
-                assert 'Сверьте головки в окне подготовки Orca' in page.locator('#forecast-status').inner_text()
+                assert 'Материал 2 · 20 гр. → T1' in page.locator('#desktop-forecast-materials').inner_text()
             page.screenshot(path='output/full-133-integration-ui/two-printers-forecast.png',full_page=True)
             # Simulate a failed observer request: stale material data disappears.
             page.route('**/api/desktop/forecast',lambda route:route.abort())
             page.evaluate('refreshSliceForecast(false)')
-            assert 'Сверьте головки в окне подготовки Orca' not in page.locator('#forecast-status').inner_text()
+            assert page.locator('#desktop-forecast-materials').inner_text()==''
             assert page.locator('#desktop-forecast-source').inner_text()==''
             page.unroute('**/api/desktop/forecast');page.evaluate('refreshSliceForecast(false)')
-            assert 'Сверьте головки в окне подготовки Orca' in page.locator('#forecast-status').inner_text()
+            assert 'Материал 2 · 20 гр. → T1' in page.locator('#desktop-forecast-materials').inner_text()
             # A .tmp result invalidates the last completed version before upload.
             Path(str(second)+'.tmp').write_bytes(payload('0, 500, 0, 0'));forecast.poll()
             page.evaluate('refreshSliceForecast(false)')
             assert '.42.1.gcode' not in page.locator('#desktop-forecast-source').inner_text()
             Path(str(second)+'.tmp').replace(second);forecast.poll();forecast.poll()
             page.evaluate('refreshSliceForecast(false)')
-            assert 'Сверьте головки в окне подготовки Orca' in page.locator('#forecast-status').inner_text()
+            assert 'Материал 2 · 500 гр. → T1' in page.locator('#desktop-forecast-materials').inner_text()
             assert '500' in page.locator('#desktop-forecast-materials').inner_text()
             assert not errors,errors
             assert owner.call('inspect')['debits']==before

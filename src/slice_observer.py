@@ -67,7 +67,7 @@ def completed_materials(content, *, allow_extra_profiles=False):
         if match:
             fields[match[1].lower()].append(match[2])
     raw_colors = fields['colour'][0].split(';') if len(fields['colour']) == 1 else []
-    # Snapmaker Orca can include a trailing alpha channel. Match spools by RGB.
+    # Snapmaker Orca can include a trailing alpha channel. Keep RGB for display.
     colors = [color[:7] if HEX_COLOUR.fullmatch(color) else None for color in map(str.strip, raw_colors)]
     types = fields['type'][0].split(';') if len(fields['type']) == 1 else []
     return usage, colors, types

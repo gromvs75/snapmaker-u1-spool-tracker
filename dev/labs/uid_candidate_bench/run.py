@@ -38,7 +38,7 @@ def native_windows(proc,out):
     from pywinauto.keyboard import send_keys
     from PIL import ImageGrab
     desktop=Desktop(backend='uia')
-    handle=wait(lambda:win32gui.FindWindow(None,f'Snapmaker U1 Spool Tracker {VERSION} · кандидат'))
+    handle=wait(lambda:win32gui.FindWindow(None,f'Snapmaker U1 Spool Tracker {VERSION}'))
     wait(lambda:win32gui.IsWindowVisible(handle))
     rect=win32gui.GetWindowRect(handle)
     assert rect[0]>=0 and rect[1]>=0 and rect[2]<=win32api.GetSystemMetrics(0) and rect[3]<=win32api.GetSystemMetrics(1),rect
@@ -55,7 +55,7 @@ def native_windows(proc,out):
             for window in desktop.windows():
                 if window.element_info.class_name in ('NotifyIconOverflowWindow','TopLevelWindowForOverflowXamlIsland'):
                     candidates+=window.descendants(control_type='Button')
-            return next((b for b in candidates if b.window_text()==f'Tracker {VERSION} · кандидат' and b.is_visible()),None)
+            return next((b for b in candidates if b.window_text()==f'Tracker {VERSION}' and b.is_visible()),None)
         wait(icon,20).click_input(button='right')
         def item():
             for window in desktop.windows():

@@ -41,9 +41,9 @@ class UidMotionAdapter:
         if observed is not True or history.get('status') != 'in_progress':
             key = job_key(printer_id, history['job_id'], str(history['start_time']))
             return self._review(key, 'Start was not observed')
-        return self.bind_active(printer_id, history, capture_id, epoch, start, channels)
+        return self.bind_active(printer_id, history, capture_id, epoch, start, channels, observed=True)
 
-    def bind_active(self, printer_id, history, capture_id, epoch, start, channels):
+    def bind_active(self, printer_id, history, capture_id, epoch, start, channels, *, observed=False):
         key = job_key(printer_id, history['job_id'], str(history['start_time']))
         try:
             for channel in channels:
@@ -51,8 +51,11 @@ class UidMotionAdapter:
                 if assigned and start.get('slots',{}).get(str(int(channel)+1))!=assigned['spool_id']:
                     raise ValueError('Manual material snapshot does not match assigned spool')
             source = self.source(epoch, capture_id)
+            snapshot = self.service.fleet.snapshot().get(printer_id,{})
             context = json.dumps({'filename': history['filename'], 'start_time': history['start_time'],
-                                  'start': start, 'channels': sorted(channels), 'source': source},
+                                  'start': start, 'channels': sorted(channels), 'source': source,
+                                  'stock_motion_observed': observed and snapshot.get('state')=='module_missing'
+                                      and snapshot.get('printer_connected') is True},
                                  sort_keys=True, allow_nan=False)
             old = self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?', (key,)).fetchone()
             if old and old[0] != context:
@@ -93,6 +96,12 @@ class UidMotionAdapter:
                     raise ValueError('Invalid physical head total')
             comparison = evidence['comparison']
             total = comparison['printer_total_mm']
+            # Per-head motion is the accounting source. Moonraker history is
+            # used for identity and terminal state only: its aggregate counter
+            # is a separate snapshot and may precede the settled motion tail.
+            # Still demand a complete, continuous capture whose head totals
+            # agree with its own live printer counter below. Never scale heads
+            # or substitute the history aggregate for observed consumption.
             if (comparison.get('matches') is not True or type(total) not in (float, int)
                     or not math.isfinite(total) or total <= 0
                     or abs(math.fsum(h['net_mm'] for h in heads) - total) > .102):

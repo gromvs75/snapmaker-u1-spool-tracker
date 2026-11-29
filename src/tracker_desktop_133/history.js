@@ -5,6 +5,19 @@
  changeLang=async language=>{await baseChangeLang(language);await window.refreshSliceForecast?.(false)};
  const text=(ru,en,de=en,uk=en,es=en)=>({ru,en,de,uk,es}[currentLang]||en);
  const weight=mg=>displayGrams(mg/1000)+(currentLang==='ru'||currentLang==='uk'?' г':' g');
+ const usageWeight=mg=>mg===null||mg===undefined?'—':new Intl.NumberFormat(currentLang,{maximumFractionDigits:3}).format(mg/1000)+(currentLang==='ru'||currentLang==='uk'?' г':' g');
+ function spoolName(id,data,name,channels=[]){
+  const spool=data.spools[id],label=node('span',undefined,'uid-spool-label');label.dataset.spool=id||'';
+  if(channels.length)label.append(node('span',channels.map(c=>'T'+c).join(', ')+' ·','uid-spool-head'));
+  if(spool&&!spool.uid){
+   const dot=node('span',undefined,'spool-picker-dot');dot.setAttribute('aria-hidden','true');
+   if(validColor(spool.color))dot.style.backgroundColor=spool.color;else dot.classList.add('spool-picker-dot-unknown');
+   dot.title=validColor(spool.color)?text('Цвет ','Color ')+spool.color:text('Цвет не задан','Color not set');label.append(dot);
+  }
+  label.append(node('span',name||spool?.name||id||'—'));return label;
+ }
+ const measured=d=>d.usage_proposal?.basis==='observed_motion_estimate';
+ const usageCaption=d=>measured(d)?text('Отслежено','Tracked','Erfasst','Відстежено','Registrado'):text('Оценка расхода','Estimated usage','Geschätzter Verbrauch','Оцінка витрат','Consumo estimado');
  const base=renderHistory;
  const dialog=document.createElement('dialog');dialog.id='uid-history-dialog';dialog.className='inventory-dialog';document.body.append(dialog);
  let busy=false;
@@ -25,6 +38,7 @@
  function actions(...buttons){const group=node('div',undefined,'uid-history-actions');group.append(...buttons);dialog.append(group);return group}
  function primary(button){button.className='uid-history-primary';return button}
  function reasonText(reason){
+  if(reason==='Cancellation counter differs from final printer history')return text('Автоматическое списание ранее было пропущено из-за расхождения счётчиков.','Automatic deduction was previously skipped because the counters differed.');
   const known={'Computer slept':['Компьютер переходил в сон.','Computer slept.','Computer war im Ruhezustand.','Комп’ютер переходив у сон.','El equipo entró en reposo.'],'Motion lifecycle restarted':['Наблюдение за расходом перезапущено.','Usage observation restarted.','Verbrauchsbeobachtung neu gestartet.','Спостереження витрат перезапущено.','Se reinició el seguimiento del consumo.']};if(known[reason])return text(...known[reason]);
   if(reason==='Connection lost during pause')return text('Соединение потеряно во время паузы.','Connection lost during pause.','Verbindung während der Pause verloren.','З’єднання втрачено під час паузи.','Se perdió la conexión durante la pausa.');
   if(reason.startsWith('Automatic replenishment cannot be ruled out'))return text(
@@ -46,12 +60,16 @@
   if(d.plan.length){
    dialog.append(node('p',text('Сохранённый план — без слайсера и подключения к принтеру','Saved plan — no slicer or printer connection required','Gespeicherter Plan — ohne Slicer oder Druckerverbindung','Збережений план — без слайсера та підключення до принтера','Plan guardado — sin necesidad del laminador ni conexión a la impresora')));
    const table=node('table');table.className='uid-saved-plan';const header=node('tr');
-   for(const caption of [text('Головка','Toolhead','Druckkopf','Голівка','Cabezal'),text('Исходная катушка','Original spool','Ursprüngliche Spule','Початкова котушка','Bobina original'),text('План','Plan'),text('Уже учтено с катушки','Already accounted per spool','Bereits je Spule erfasst','Вже враховано з котушки','Ya contabilizado por bobina')])header.append(node('th',caption));
+   for(const caption of [text('Головка','Toolhead','Druckkopf','Голівка','Cabezal'),text('Исходная катушка','Original spool','Ursprüngliche Spule','Початкова котушка','Bobina original'),text('План всей печати','Full print plan','Gesamter Druckplan','План усього друку','Plan completo'),usageCaption(d),text('Уже учтено с катушки','Already accounted per spool','Bereits je Spule erfasst','Вже враховано з котушки','Ya contabilizado por bobina')])header.append(node('th',caption));
    table.append(header);
-   for(const p of d.plan){const row=node('tr'),used=d.debits.filter(v=>v.spool_id===p.spool_id).reduce((sum,v)=>sum+v.delta_mg,0);for(const v of [p.mapping_verified===false?text('Материал ','Material ','Material ','Матеріал ','Material ')+(p.logical_tool+1)+' (?)':'T'+p.channel,data.spools[p.spool_id]?.name||p.spool_id||'—',weight(p.planned_mg),weight(used)])row.append(node('td',v));table.append(row)}
+   for(const p of [...d.plan].sort((a,b)=>Number(a.channel)-Number(b.channel))){
+    const row=node('tr'),used=d.debits.filter(v=>v.spool_id===p.spool_id).reduce((sum,v)=>sum+v.delta_mg,0);
+    row.append(node('td',p.mapping_verified===false?text('Материал ','Material ')+(p.logical_tool+1)+' (?)':'T'+p.channel));
+    const spool=node('td');spool.append(spoolName(p.spool_id,data));row.append(spool,node('td',weight(p.planned_mg)),node('td',usageWeight(p.mapping_verified===false?null:d.usage_proposal?.totals_mg[p.channel])),node('td',usageWeight(used)));table.append(row);
+   }
    dialog.append(table);
   }else dialog.append(node('p',text('Для задания нет сохранённого плана.','This job has no saved plan.','Für diesen Auftrag gibt es keinen gespeicherten Plan.','Для завдання немає збереженого плану.','Este trabajo no tiene un plan guardado.')));
-  dialog.append(node('p',text('Всего уже учтено: ','Already accounted: ','Bereits erfasst: ','Всього вже враховано: ','Ya contabilizado: ')+weight(d.accounted_mg)));
+  dialog.append(node('p',text('Всего уже учтено: ','Already accounted: ','Bereits erfasst: ','Всього вже враховано: ','Ya contabilizado: ')+usageWeight(d.accounted_mg)+(d.usage_proposal?' · '+usageCaption(d)+': '+usageWeight(Object.values(d.usage_proposal.totals_mg).reduce((a,b)=>a+b,0)):'')));
   let notes=dialog;
   if(d.review_block==='already_accounted'){notes=node('details');notes.append(node('summary',text('Источник плана и сведения об учёте','Plan source and accounting details','Planquelle und Buchungsdetails','Джерело плану та відомості про облік','Origen del plan y detalles del registro')));dialog.append(notes)}
   for(const reason of d.reasons)notes.append(node('p',text('Причина пропуска: ','Reason for review: ','Prüfgrund: ','Причина пропуску: ','Motivo de revisión: ')+(reason==='legacy_import_review'?text('История перенесена из 1.x. Перед дополнительным списанием проверьте план и возможные замены катушек.','History imported from 1.x. Verify the plan and any spool changes before an additional deduction.','Verlauf aus 1.x übernommen. Vor weiteren Abbuchungen Plan und mögliche Spulenwechsel prüfen.','Історію перенесено з 1.x. Перед додатковим списанням перевірте план і можливі заміни котушок.','Historial importado de 1.x. Verifique el plan y los cambios de bobina antes de un descuento adicional.'):reasonText(reason))));
@@ -152,14 +170,22 @@
   if(d.uncertain){dialog.append(node('p',text('Сначала сверьте неопределённую отправку Spoolman. Этот расход уже учтён локально.','Reconcile the uncertain Spoolman delivery first. This usage is already accounted locally.','Zuerst die unklare Spoolman-Übertragung abgleichen. Dieser Verbrauch ist lokal bereits erfasst.','Спочатку звірте невизначену відправку Spoolman. Ці витрати вже враховано локально.','Primero concilie el envío incierto de Spoolman. Este consumo ya está contabilizado localmente.')));window.graphiteHistoryDialog?.(dialog);return}
   dialog.append(node('h3',text('Шаг 1 · Дополнительно списать, г','Step 1 · Additional deduction, g','Zusätzliche Abbuchung, g','Додатково списати, г','Descuento adicional, g')));
   const inputs=[];
-  function amount(s){const i=field(s.name,'number',s.suggested_additional_mg===null?'':s.suggested_additional_mg/1000);i.step='0.001';i.min='0';i.max=s.remaining_mg/1000;i.dataset.spool=s.spool_id;i.className='uid-extra-amount';if(s.reserved){i.value='0';i.disabled=true}inputs.push([s,i]);return i}
+  function amount(s){
+   const i=field('','number',s.suggested_additional_mg===null?'':s.suggested_additional_mg/1000),label=i.parentElement;
+   label.prepend(spoolName(s.spool_id,data,s.name,s.channels||[]));
+   i.step='0.001';i.min='0';i.max=s.remaining_mg/1000;i.dataset.spool=s.spool_id;i.className='uid-extra-amount';
+   i.placeholder=text('Нет оценки','No estimate','Keine Schätzung','Немає оцінки','Sin estimación');
+   const help=node('small',usageCaption(d)+': '+usageWeight(s.estimated_total_mg)+' · '+text('Уже учтено: ','Already accounted: ')+usageWeight(s.accounted_mg),'uid-usage-help');
+   help.id='uid-usage-'+s.spool_id;i.setAttribute('aria-describedby',help.id);label.append(help);
+   if(s.reserved){i.value='0';i.disabled=true}inputs.push([s,i]);return i;
+  }
   let manual=null;
   if(d.manual_spool_selection){
    dialog.append(node('p',text('Выберите использованную катушку и введите расход, который ещё не учтён. Если печать возобновлялась после ошибки, проверьте и другие записи этой печати.','Choose the spool used and enter usage that has yet to be accounted for. If the print resumed after an error, check its other history entries.','Wählen Sie die verwendete Spule und geben Sie den noch nicht erfassten Verbrauch ein. Prüfen Sie nach einer Fortsetzung auch die anderen Verlaufseinträge.','Виберіть використану котушку та введіть невраховані витрати. Якщо друк відновився після помилки, перевірте інші його записи.','Elige la bobina utilizada e introduce el consumo pendiente de contabilizar. Si la impresión se reanudó tras un error, revisa sus otras entradas.')));
    manual=manualSpools(d,data);
   }else{
-   d.candidates.forEach(amount);
-   dialog.append(node('p',text('Подставлен дополнительный расход из сохранённого плана за вычетом уже учтённого. Отредактируйте при необходимости. При неизвестной привязке или замене катушек заполните расход вручную.','Additional usage is prefilled from the saved plan minus usage already accounted. Edit if needed. Unknown mappings or spool changes require manual amounts.')));
+   [...d.candidates].sort((a,b)=>Number(a.channels?.[0]??99)-Number(b.channels?.[0]??99)).forEach(amount);
+   dialog.append(node('p',text('Предложенная сумма — оценка расхода за вычетом уже учтённого. Для остановленной печати полный план не подставляется. Проверьте катушку и сумму; если оценки нет, заполните расход вручную.','Suggested amounts estimate usage minus what is already accounted. A stopped print never defaults to the full plan. Check the spool and amount; enter usage manually if no estimate is available.')));
   }
   const note=field(text('Комментарий (необязательно)','Comment (optional)','Kommentar (optional)','Коментар (необов’язково)','Comentario (opcional)'),'text');note.id='uid-review-note';note.maxLength=2000;
   const ack=field(text('Печать завершилась. Катушки и дополнительный расход проверены.','The print has ended. Spools and additional usage have been verified.','Der Druck ist beendet. Spulen und zusätzlicher Verbrauch wurden geprüft.','Друк завершено. Котушки й додаткові витрати перевірено.','La impresión terminó. Se verificaron las bobinas y el consumo adicional.'),'checkbox');ack.id='uid-review-ack';
@@ -267,6 +293,9 @@
   }
  };
  const style=node('style');style.textContent='.uid-saved-plan{width:100%;border-collapse:collapse}.uid-saved-plan td,.uid-saved-plan th{padding:10px;text-align:left;border-bottom:1px solid var(--border)}#uid-history-dialog>label{display:block;margin:15px 0}#uid-history-dialog label input{display:block;width:100%;margin-top:6px}#uid-history-dialog label input[type=checkbox]{width:auto;display:inline-block;margin-left:10px}.printhead-material{font-size:11px!important;white-space:nowrap;overflow:visible!important;text-overflow:clip!important}';style.textContent+=`
+ #uid-history-dialog .uid-spool-label{display:inline-flex;align-items:center;gap:8px;max-width:100%}
+ #uid-history-dialog .uid-spool-head{white-space:nowrap;color:var(--text)}
+ #uid-history-dialog .uid-usage-help{display:block;margin-top:8px;font-size:12px;line-height:1.5;color:var(--muted)}
  #uid-history-dialog{width:min(820px,calc(100vw - 48px));max-width:calc(100vw - 32px);padding:24px;box-sizing:border-box;color:var(--text,#e2e8f0)}
  #uid-history-dialog .uid-history-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
  #uid-history-dialog .uid-history-heading h2{margin:0;font-size:21px;line-height:1.35;overflow-wrap:anywhere;min-width:0}

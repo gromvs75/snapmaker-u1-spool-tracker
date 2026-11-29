@@ -100,6 +100,7 @@ class PreprintSelection:
     # None means the dialog is bound to this slice but its selections are unresolved.
     channels: dict | None
     dialog_number: int = 0
+    dialog_open: bool = True
 
 
 def match_selection(context, nodes, root, entries, printers):
@@ -169,6 +170,8 @@ class OrcaPreprint:
         self.address = None
         self.context = None
         self.dialog_number = 0
+        self.saved_selection = None
+        self.saved_identity = None
 
     @property
     def permission_required(self):
@@ -183,8 +186,34 @@ class OrcaPreprint:
             if address is not None:
                 self.dialog_number += 1
         if address is None:
-            return None
+            if document is not None or self.permission_required:
+                self.saved_selection = self.saved_identity = None
+            saved = self.saved_selection
+            ready = [e for e in entries if e['state'] == 'ready']
+            latest = max(ready, key=lambda e: e.get('completed_at_ns', 0)) if ready else None
+            entry = next((e for e in entries if saved and e['source'] == saved.source), None)
+            if (saved is None or entry is None or entry is not latest
+                    or entry['state'] != 'ready' or entry.get('sha256') != saved.sha256
+                    or self.identity(root, entry, printers) != self.saved_identity):
+                self.saved_selection = self.saved_identity = None
+                return None
+            return replace(saved, dialog_open=False)
         if self.context is None:
             self.context = self.context_loader(address)
         selection = match_selection(self.context, document[1], root, entries, printers)
-        return replace(selection, dialog_number=self.dialog_number) if selection else None
+        self.saved_selection = self.saved_identity = None
+        if selection:
+            selection = replace(selection, dialog_number=self.dialog_number)
+            if selection.channels is not None:
+                entry = next(e for e in entries if e['source'] == selection.source)
+                self.saved_selection = selection
+                self.saved_identity = self.identity(root, entry, printers)
+        return selection
+
+    @staticmethod
+    def identity(root, entry, printers):
+        # In-memory display evidence only; do not carry it across another file
+        # revision, watch directory, removed/reconfigured printer or app restart.
+        return (str(root.resolve()), entry.get('completed_at_ns'),
+                tuple(sorted((pid, p.get('configured_url'), p.get('name'), p.get('configured_name'))
+                             for pid, p in printers.items())))

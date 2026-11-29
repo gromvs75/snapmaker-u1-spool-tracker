@@ -69,7 +69,7 @@
  let forecastPrinter=null, forecastRows=new Map();
  function heads(data){
   const m=data.monitor||{},age=Date.now()/1000-m.checked_at;
-  const printing=m.connected&&['printing','paused'].includes(m.state);
+  const printing=m.connected&&['printing','paused','error'].includes(m.state);
   const currentRows=new Map(printing&&age>=-5&&age<5?(data.current_print_forecast||[]).map(row=>[row.tool,row]):[]);
   [...el('sidebar-slots').querySelectorAll('.sidebar-slot')].forEach((head,i)=>{
    const sid=data.slots?.[String(i+1)],spool=data.spools?.[sid],channel=data.uid_channels?.[data.selected_printer]?.channels?.[String(i)],tag=channel?.tag;

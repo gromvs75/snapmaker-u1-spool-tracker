@@ -130,6 +130,15 @@ class UidAccounting:
                 token = json.dumps([snapshot.get(k) for k in ('client_session','generation','epoch')])
                 saved = self.db.execute('SELECT token FROM uid_job_connections WHERE job_key=?',(j['job_key'],)).fetchone()
                 connection_changed = saved is None or saved[0] != token
+                # A stock printer's manual placement is monitored by its own
+                # continuous motion/feed stream. A separate capability poll
+                # losing contact is not a spool change on that stream.
+                motion_observed = False
+                if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='uid_motion_starts'").fetchone():
+                    motion = self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?',(j['job_key'],)).fetchone()
+                    if motion:
+                        context = json.loads(motion[0])
+                        motion_observed = context.get('stock_motion_observed') is True and context.get('source')==j['source']
                 for t in self.db.execute('SELECT * FROM uid_job_tools WHERE job_key=?',(j['job_key'],)):
                     obs = snapshot.get('channels', {}).get(t['channel'], {})
                     # Age alone does not rebind an already running job. A real
@@ -141,6 +150,11 @@ class UidAccounting:
                     if manual:
                         assignment=self.db.execute('SELECT * FROM manual_assignments WHERE printer_id=? AND channel=?',(j['printer_id'],t['channel'])).fetchone()
                         invalid=(connection_changed or not manual_available(snapshot) or assignment is None or not assignment['confirmed'] or assignment['version']!=manual[0] or assignment['spool_id']!=t['spool_id'])
+                        if motion_observed and assignment and assignment['token']==self.catalog.SAVED_PLACEMENT:
+                            invalid=(assignment['version']!=manual[0] or assignment['spool_id']!=t['spool_id']
+                                     or self.catalog.archived(t['spool_id'])
+                                     or snapshot.get('state')=='invalid_data'
+                                     or obs.get('state') in ('present','conflict'))
                     if invalid:
                         self.db.execute('UPDATE uid_jobs SET mapping_valid=0 WHERE job_key=?',(j['job_key'],))
         return locations
@@ -153,7 +167,9 @@ class UidAccounting:
 
     def _assign_manual(self, printer_id, channel, spool_id, fleet, expected_version):
         if self.db.execute("SELECT 1 FROM uid_jobs WHERE state='active' AND printer_id=?",(printer_id,)).fetchone():
-            raise AccountingConflict("Печать активна — назначение недоступно.")
+            from tracker_uid_replacements import Replacements
+            replacement=Replacements.__new__(Replacements);replacement.db=self.db
+            return replacement.replace_manual(self,printer_id,channel,spool_id,fleet,expected_version)
         self._unlock_guard(printer_id,spool_id)
         rows=self.catalog._reconcile(fleet)
         current=self.db.execute('SELECT * FROM manual_assignments WHERE printer_id=? AND channel=?',(printer_id,channel)).fetchone()

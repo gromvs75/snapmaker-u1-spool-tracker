@@ -1,52 +1,17 @@
 """Read-only pre-upload forecasts. Never supplies plans to accounting."""
 import copy
 import logging
-import math
-from collections import Counter, defaultdict
-from colorsys import rgb_to_hsv
+from collections import defaultdict
 from pathlib import Path
 import threading
 import time
 from slice_identity import bed_identity
-from material_guard import material_family
-from slice_observer import HEX_COLOUR, SliceObserver
-
-
-# Keep the close RGB match for subtle colors and hues near a category boundary.
-MAX_COLOR_DISTANCE = 55
-HUE_LIMITS = (
-    (15, 'red'), (45, 'orange'), (75, 'yellow'), (168, 'green'),
-    (205, 'cyan'), (252, 'blue'), (290, 'purple'), (345, 'pink'), (360, 'red'),
-)
-
-
-def rgb(color):
-    if isinstance(color, str) and HEX_COLOUR.fullmatch(color):
-        return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
-    return None
-
-
-def visual_color(color):
-    """Group swatches by their basic visual color for a pre-print estimate."""
-    hue, saturation, value = rgb_to_hsv(*(component / 255 for component in color))
-    if value <= .18:
-        return 'black'
-    if saturation <= .15:
-        return 'white' if value >= .87 else 'gray'
-    if saturation < .3:
-        return None
-    group = next(name for limit, name in HUE_LIMITS if hue * 360 < limit)
-    if group == 'orange' and value < .65:
-        return 'brown'
-    if group == 'red' and saturation < .55 and value >= .72:
-        return 'pink'
-    return group
+from slice_observer import SliceObserver
 
 
 def forecast_entry(entry, heads=(), reserve=0, *, selection=None):
     """Estimate pre-print head usage from the slice and saved spool assignments."""
     colors = entry.get('colors', [])
-    types = entry.get('filament_types', [])
     materials = [
         dict(number=i + 1, grams=weight, color=colors[i] if i < len(colors) else None)
         for i, weight in enumerate(entry.get('weights', [])) if weight > 0
@@ -55,48 +20,29 @@ def forecast_entry(entry, heads=(), reserve=0, *, selection=None):
                   mapping_assumed=False, requires_mapping=bool(materials))
     if not heads or not materials:
         return result
-    if selection is not None:
-        result['mapping_source'] = 'orca' if selection.channels is not None else 'orca_pending'
-        if selection.channels is None:
+    # Color and material labels are display data, never a physical head mapping.
+    if selection is None:
+        # Before Orca's send-time override, use the original logical T0-T3.
+        # This is a preview, not evidence for accounting or physical routing.
+        if any(m['number'] > 4 for m in materials):
             return result
-
+        channels = {m['number']: str(m['number'] - 1) for m in materials}
+        result.update(mapping_source='slice', mapping_assumed=True)
+    else:
+        # An open but unresolved selection must not silently revert to defaults.
+        result['mapping_source'] = 'orca_pending'
+        channels = selection.channels
+    if (not isinstance(channels, dict)
+            or set(channels) != {m['number'] for m in materials}
+            or any(ch not in ('0', '1', '2', '3') for ch in channels.values())):
+        return result
+    if selection is not None:
+        result['mapping_source'] = 'orca'
     spools = {head['channel']: head['spool'] for head in heads if head['spool']}
     available = {head['channel']: head.get('forecast_usable', head['usable']) for head in heads}
     active_usage = {head['channel']: head.get('active_print_mg', 0) for head in heads}
-    choices = {}
-    counts = Counter()
-    if selection is not None:
-        for material in materials:
-            material['channel'] = selection.channels[material['number']]
-    else:
-        spool_profiles = {}
-        for channel, spool in spools.items():
-            details = spool.get('details', {})
-            if not details.get('archived'):
-                spool_profiles[channel] = (material_family(details.get('material')), rgb(details.get('color')))
-
-        proposed = {}
-        for material in materials:
-            index = material['number'] - 1
-            family = material_family(types[index]) if index < len(types) else None
-            color = rgb(material['color'])
-            compatible = [channel for channel, (kind, _) in spool_profiles.items() if family and kind == family]
-            swatches = [(channel, spool_profiles[channel][1]) for channel in compatible
-                        if color is not None and spool_profiles[channel][1] is not None]
-            group = visual_color(color) if color is not None else None
-            exact = [channel for channel, spool_color in swatches if color == spool_color]
-            candidates = exact or [channel for channel, spool_color in swatches
-                                   if math.dist(color, spool_color) <= MAX_COLOR_DISTANCE
-                                   or (group is not None and group == visual_color(spool_color))]
-            choices[index + 1] = candidates or (compatible if family else spool_profiles)
-            if len(candidates) == 1:
-                proposed[index + 1] = candidates[0]
-
-        # Competing logical profiles need a user choice, even if both match exactly.
-        counts = Counter(proposed.values())
-        for material in materials:
-            channel = proposed.get(material['number'])
-            material['channel'] = channel if counts[channel] == 1 else None
+    for material in materials:
+        material['channel'] = channels[material['number']]
 
     used_spools = defaultdict(float)
     for material in materials:
@@ -121,13 +67,6 @@ def forecast_entry(entry, heads=(), reserve=0, *, selection=None):
         channel = material['channel']
         if channel is not None:
             usage_by_head[channel] += material['grams']
-        else:
-            # A choice shown here assumes this material alone on that head.
-            material['choices'] = [
-                {key: candidate[key] for key in ('channel', 'after', 'deficit')}
-                for candidate in (estimate(ch, material['grams'], material['grams'])
-                                  for ch in choices[material['number']] if counts[ch] != 1)
-            ]
     rows = []
     for channel, usage in usage_by_head.items():
         spool = spools.get(channel)
@@ -164,7 +103,7 @@ def enrich(snapshot, inventory, selection=None):
     for pid, printer in inventory['printers'].items():
         live = selection if selection and pid == selection.printer_id else None
         visible, chosen, folder = current, latest, project
-        if live:
+        if live and live.dialog_open:
             visible, chosen, folder = project_entries(entries, live.source, accounted, keep=live.source)
         forecasts = [
             forecast_entry(entry, printer['heads'], inventory['safety_margin_g'],
@@ -174,7 +113,7 @@ def enrich(snapshot, inventory, selection=None):
         ]
         printers[pid] = dict(printer, entries=forecasts, latest=chosen, project=folder,
                              orca_source=live.source if live else None,
-                             orca_dialog=live.dialog_number if live else None)
+                             orca_dialog=live.dialog_number if live and live.dialog_open else None)
     selected = inventory['selected_printer']
     if selected not in printers:
         selected = next(iter(printers), '')

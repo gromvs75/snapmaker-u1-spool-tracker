@@ -54,25 +54,27 @@ Normal slicing previews and phone-started accounting work without an export scri
 
 ## 5. Check the forecast before printing
 
-On Windows and macOS, open **Overview → Slice forecast** after slicing. Compare the plate and grams with Orca. When Tracker estimates the spool by color and material type, treat that assignment as provisional. Choose the actual toolheads in Orca's **Print Preprocessing** window. The forecast helps you check whether there is enough filament with the reserve. Check **History** for recorded usage after the print.
+On Windows and macOS, open **Overview → Slice forecast** after slicing. Compare the plate and grams with Orca. Color and HEX are visual only: they never select a spool or affect the forecast. Immediately after slicing, Tracker previews the original tools: material 1 to T0, 2 to T1, 3 to T2, and 4 to T3, using the spools assigned to those heads. The source label is "From slice - original heads". Opening the send dialog is not required for this first preview. Changing heads in Print Preprocessing on Mac immediately overrides this mapping. Choose the actual toolheads in Orca's **Print Preprocessing** window. The forecast helps you check whether there is enough filament with the reserve. Check **History** for recorded usage after the print.
 
 ### Forecast from selected toolheads on Mac
 
-The Mac beta `2.1.1-beta.1` can read live **Print Preprocessing** assignments in Snapmaker Orca 2.4.1. On Windows, use the regular slice forecast and check the selected toolheads in Orca before starting. Once printing begins, Tracker uses the mapping verified by the printer for the current-print estimate and accounting.
+The Mac beta `2.1.1-beta.4` can read live **Print Preprocessing** assignments in Snapmaker Orca 2.4.1. On Windows, the slice forecast uses the original tools; reading overrides from the Orca window is available only on Mac. Once printing begins, Tracker uses the mapping verified by the printer for the current-print estimate and accounting.
 
 1. On Mac, open **System Settings → Privacy & Security**. On macOS 27.2.1, choose **Device Control and Data Access**. If your version shows **Accessibility** in the list, open that panel.
 2. Click **+**, choose the installed `Snapmaker-Tracker-2.1-Candidate.app`, usually in **Applications**, and turn on access. Tracker uses this permission to read the selected toolheads in the Orca window. [Apple's accessibility permission guide](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac)
 3. Check that the printer has the same name in Tracker and Orca. Slice a model and open **Print Preprocessing**. With Orca in front, change the toolhead for one of the materials. The Tracker menu opens with the Orca assignment forecast, and the estimated grams move to the selected toolhead card without comparing colors. For a mix, Tracker shows the usage of each component. For example, if the second component needs 21.44 g, choosing toolhead 4 moves that estimate to T3. You can check this before starting the print.
 
+After the Orca window closes, Tracker keeps the read assignments for the same slice and printer in the current session. Reslicing or restarting Tracker restores the original-head preview; reopen print setup to read any send-time overrides. An incompletely read open dialog waits for assignments instead of silently using defaults. Undecomposed material 5 or higher is not assigned an invented physical head; a mix needs its base-component weights.
+
 If access is missing, Slice forecast and the Tracker menu show a macOS permission reminder.
 
 #### If the forecast still shows the previous toolhead after an update
 
-Even when the switch is on, macOS may still associate the permission with the previous test build's signature. After you choose a new toolhead in Orca, Tracker may still show its color-and-type forecast and the estimated usage on the previous spool.
+Even when the switch is on, macOS may still associate the permission with the previous test build's signature. If Tracker reports that access is missing, check the permission for the current copy of the application.
 
 1. In the same System Settings panel, select the old permission entry for `Snapmaker-Tracker-2.1-Candidate` and click **−**.
 2. Click **+**, add the exact copy of `Snapmaker-Tracker-2.1-Candidate.app` you are running, and turn on its switch.
-3. Return to **Print Preprocessing** and change the toolhead again. Check the forecast source and the grams on the selected toolhead. If Tracker still shows the color-and-type forecast, quit it from the menu bar and reopen that same copy of the app.
+3. Return to **Print Preprocessing** and change the toolhead again. Check the forecast source and the grams on the selected toolhead. If the missing-access reminder remains, quit Tracker from the menu bar and reopen that same copy of the app after the current print ends.
 
 ## If you use Spoolman
 

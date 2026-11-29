@@ -70,6 +70,28 @@ def test_parallel_cancel_transfer_replay_and_reopen(bench, tmp_path):
         c2.close()
 
 
+@pytest.mark.parametrize('total', [99, 101, 0, None, True, float('nan'), 10000])
+def test_history_counter_does_not_override_verified_head_motion(bench, total):
+    store, catalog, fleet, adapter = bench
+    e = evidence(store)
+    assert begin(adapter, 'a', e)['status'] == 'started'
+    result = adapter.finish('a', dict(history('cancelled'), filament_used=total), e)
+    assert result['status'] == 'applied'
+    assert result['totals_mg'] == {'0': 298}
+    assert catalog.spool('04112233')['remaining_mg'] == 499702
+    assert adapter.finish('a', dict(history('cancelled'), filament_used=100), e)['status']=='duplicate'
+
+
+def test_cancel_matching_history_books_partial_usage_once(bench):
+    store, catalog, fleet, adapter = bench
+    e = evidence(store)
+    assert begin(adapter, 'a', e)['status'] == 'started'
+    h = dict(history('cancelled'), filament_used=100)
+    assert adapter.finish('a', h, e)['status'] == 'applied'
+    assert adapter.finish('a', h, e)['status'] == 'duplicate'
+    assert catalog.spool('04112233')['remaining_mg'] == 499702
+
+
 @pytest.mark.parametrize('fault', ['missing_start', 'gap', 'uid_restart', 'capture', 'total', 'profile', 'incomplete', 'head', 'insertion'])
 def test_uncertainty_persisted_without_debit(bench, fault):
     store, c, f, a = bench

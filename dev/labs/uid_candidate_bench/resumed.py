@@ -38,7 +38,9 @@ def main():
     parser.add_argument('--exe', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--require-direct-spool-selection', action='store_true')
+    parser.add_argument('--only-manual-history', action='store_true')
     args = parser.parse_args()
+    if sys.platform=='darwin':os.environ['TRACKER_BENCH_HEADLESS']='1'
     out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix='tracker-resumed-packaged-'))
     log = (out/'process.log').open('w', encoding='utf-8')
@@ -112,32 +114,90 @@ def main():
     try:
         sim = subprocess.Popen([sys.executable, str(Path(__file__).with_name('simulator.py')), str(printer_port)], stdout=log, stderr=log)
         wait(lambda: request(printer+'/ready'))
-        for label in ('counter-kept', 'counter-reset', 'counter-reset-unannounced', 'quick-standby'):
+        for label in (() if args.only_manual_history else ('counter-kept', 'counter-reset', 'counter-reset-unannounced', 'quick-standby',
+                      'cancel-retract-before-status', 'cancel-retract-after-status', 'cancel-late-total',
+                      'cancel-capability-poll-gap')):
             profile = root/label; launch(); restore(label); connect()
             wait(lambda: state()['manual_assignments'][0]['confirmed'])
             event('start', filename=label+'.gcode'); wait(lambda: state()['recovery_plans'])
             quick_standby = label == 'quick-standby'
             reset = label.startswith('counter-reset')
             omit = label == 'counter-reset-unannounced'
+            cancelled = label.startswith('cancel-')
             event('motion', stamp=1, length=69.452 if quick_standby else 100)
-            if not quick_standby:
+            if label=='cancel-capability-poll-gap':
+                event('capability_timeout')
+                wait(lambda: request(printer+'/ready')['result']['capability_faults_used'])
+                wait(lambda: not state()['manual_assignments'][0]['confirmed'])
+                assert request(printer+'/ready')['result']['motion_clients']==1
+                assert state()['jobs'][0]['mapping_valid']==1
+                wait(lambda: state()['manual_assignments'][0]['confirmed'])
+            if cancelled:
+                if label == 'cancel-retract-before-status':
+                    event('motion', stamp=2, length=-2, count_usage=False)
+                event('cancel')
+                if label == 'cancel-late-total':
+                    event('motion', stamp=2, length=5)
+                    # The motion event is a head-stream packet only. Publish
+                    # the updated final counter on the independent status stream.
+                    event('cancel')
+                if label != 'cancel-retract-before-status':
+                    event('motion', stamp=3, length=-2, count_usage=False)
+            elif not quick_standby:
                 event('error')
                 wait(lambda: any(j['history_status']=='error' for j in state()['jobs']))
                 assert not state()['debits']
                 event('resume', reset_counter=reset, omit_counter=omit); time.sleep(1)
                 event('motion', stamp=2, length=200 if omit else 50)
-            event('complete')
+            if not cancelled:event('complete')
             if quick_standby:
                 time.sleep(.8)
                 event('standby')
             wait(lambda: state()['debits']); snapshot = state()
-            expected = 207 if quick_standby else 18420 if reset else 447
+            expected = (313 if label == 'cancel-late-total' else 298) if cancelled else 207 if quick_standby else 18420 if reset else 447
             assert sum(d['delta_mg'] for d in snapshot['debits']) == expected, snapshot
             assert snapshot['spools'][0]['remaining_mg'] == 500000-expected
+            debit_count=1
+            if label=='cancel-capability-poll-gap':
+                # A new stopped test print of the same file must also book its
+                # own usage, rather than reusing the previous terminal record.
+                event('start',filename=label+'.gcode')
+                wait(lambda: len(state()['jobs'])==2)
+                wait(lambda: len(state()['recovery_plans'])==2)
+                event('motion',stamp=1,length=50)
+                event('cancel')
+                event('motion',stamp=2,length=-2,count_usage=False)
+                wait(lambda: len(state()['debits'])==2)
+                snapshot=state();debit_count=2
+                assert sum(d['delta_mg'] for d in snapshot['debits'])==447
+                assert snapshot['spools'][0]['remaining_mg']==499553
+                assert all(j['state']=='cancelled' for j in snapshot['jobs'])
+                checks.append('new stopped print of same file: separate automatic 149 mg debit after 298 mg; no confirmation')
             api('connections_stop', dict(confirmed=True)); connect(); time.sleep(1.2)
-            assert len(state()['debits']) == 1
+            assert len(state()['debits']) == debit_count
             api('connections_stop', dict(confirmed=True)); stop()
-            launch(); assert len(state()['debits']) == 1; stop()
+            launch(); assert len(state()['debits']) == debit_count
+            if cancelled:
+                run = next(iter(api('desktop/data')['runs'].values()))
+                assert run['status']=='committed' and run['terminal_status']=='cancelled'
+                detail = api('history_detail', dict(job_key=run['job_key']))
+                assert detail['review_block']=='already_accounted' and not detail['can_review']
+                if label=='cancel-late-total' and sys.platform!='win32':
+                    with sync_playwright() as pw:
+                        browser=pw.chromium.launch(); page=browser.new_page()
+                        page.on('pageerror',lambda e:ui_errors.append(str(e)))
+                        page.goto(f'http://127.0.0.1:{descriptor["port"]}/desktop')
+                        page.locator('#nav-history').click()
+                        expect(page.locator('#history-content')).to_contain_text('Учтено')
+                        expect(page.locator('#history-content')).not_to_contain_text('Нужна проверка')
+                        page.locator('#history-content p').filter(has_text=label+'.gcode').locator('.uid-expand').click()
+                        expect(page.locator('#uid-history-dialog')).to_contain_text('учёт уже завершён')
+                        expect(page.locator('#uid-history-edit')).to_have_count(0)
+                        page.screenshot(path=str(out/'cancelled-accounted-history.png'),full_page=True)
+                        browser.close()
+                    assert len(state()['debits'])==1
+                    checks.append('cancelled history: accounted after restart; no confirmation or extra debit')
+            stop()
             (out/(label+'.json')).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding='utf-8')
             checks.append(label+': correct one-time debit and restart persistence')
             print('PASS '+checks[-1], flush=True)
@@ -170,16 +230,17 @@ def main():
             page.locator('#nav-overview').click()
             expect(page.locator('#forecast-status')).to_contain_text('По прогнозу хватает с резервом')
             expect(page.locator('#desktop-forecast-materials > span')).to_have_text(
-                ['Материал 1 · 15,08 гр. → T2', 'Материал 2 · 2,36 гр. → T0'])
+                ['Материал 1 · 15,08 гр. → T0', 'Материал 2 · 2,36 гр. → T1'])
             expect(page.locator('.forecast-material-color').nth(0)).to_have_attribute('title', '#FD8008')
             expect(page.locator('.forecast-material-color').nth(1)).to_have_attribute('title', '#000000')
             cards = page.locator('#sidebar-slots .sidebar-slot')
-            expect(cards.nth(0).locator('.dash-head-forecast')).to_contain_text('2,36')
-            expect(cards.nth(2).locator('.dash-head-forecast')).to_contain_text('15,08')
-            expect(cards.nth(1).locator('.dash-head-forecast')).to_have_count(0)
+            expect(cards.nth(0).locator('.dash-head-forecast')).to_contain_text('15,08')
+            expect(cards.nth(1).locator('.dash-head-forecast')).to_contain_text('2,36')
+            expect(cards.nth(2).locator('.dash-head-forecast')).to_have_count(0)
+            expect(page.locator('.forecast-mapping')).to_have_text('По нарезке · исходные головки')
             assert not state()['debits'] and not sm.puts
             page.screenshot(path=str(out/'forecast-before-print.png'))
-            checks.append('slice: color estimates shown on T2 and T0 with no debit before print')
+            checks.append('slice: original T0/T1 forecast appears immediately despite colors matching other heads; no debit')
 
             temporary = plate.with_suffix('.gcode.tmp')
             temporary.write_bytes(payload('0, 4.27, 0, 0').replace(
@@ -193,7 +254,7 @@ def main():
             expect(cards.nth(1).locator('.dash-head-forecast')).to_contain_text('4,27')
             assert 'Orca' not in page.locator('.forecast-mapping').text_content()
             assert not state()['debits'] and not sm.puts
-            checks.append('slice: white RGBA forecasts 4.27 g on T1 without debit or an Orca check')
+            checks.append('slice: original T1 forecasts 4.27 g before opening Orca setup, without debit')
 
             temporary.write_bytes(payload('0, 0, 0, 23.30').replace(
                 b'; printer_model', b'; filament_colour = #161616FF;#FFFFFFFF;#FF8800FF;#2FAD24\n'
@@ -207,7 +268,7 @@ def main():
             assert page.locator('.dash-head-forecast').count() == 1
             assert not state()['debits'] and not sm.puts
             page.screenshot(path=str(out/'forecast-visual-green.png'), full_page=True)
-            checks.append('slice: different green shades place the 23.30 g estimate on T3 without debit')
+            checks.append('slice: original T3 forecasts 23.30 g independent of green shades, without debit')
 
             page.locator('#nav-history').click()
             row = page.locator('.history-row').filter(has_text='unobserved-tangle.gcode')
@@ -238,7 +299,11 @@ def main():
                 expect(page.locator('#uid-review-apply')).to_be_disabled()
             amount.fill('3.5'); page.locator('#uid-review-ack').check()
             page.screenshot(path=str(out/'native-manual-selection.png'))
-            page.locator('#uid-review-apply').click(); expect(page.locator('#uid-history-send')).to_be_visible()
+            page.locator('#uid-review-apply').click()
+            try:expect(page.locator('#uid-history-send')).to_be_visible()
+            except AssertionError:
+                (out/'manual-confirmation-error.txt').write_text(page.locator('body').inner_text(),encoding='utf-8')
+                raise
             assert len(state()['debits']) == 1 and not sm.puts
             page.locator('#uid-history-send').click()
             expect(page.locator('#uid-history-dialog')).to_contain_text('Готово: Tracker и Spoolman')

@@ -39,13 +39,46 @@ class Recovery:
         with self.db:self.db.execute('INSERT INTO uid_recovery_profiles VALUES(?,?,0)',(history_key,payload))
         return 'saved'
 
-    def preview(self,key,layer=None,*,manual=False):
+    def _observed_totals(self,row,plan,bindings):
+        """Read-only proposal from a settled capture, also after app restart."""
+        try:
+            e=json.loads(row['evidence'])
+            ctx=json.loads(self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?',(row['key'],)).fetchone()[0])
+            if (e.get('complete') is not True or e.get('continuous') is not True
+                    or e.get('terminal_state')!=json.loads(row['history'])['status']
+                    or json.dumps([e['epoch'],e['capture_id']])!=ctx['source']
+                    or e['start']!=ctx['start']
+                    or any(e['profile'].get(k)!=plan.get(k) for k in ('filename','started_at','file_sha256','mapping'))):
+                return None
+            heads=e['heads'];total=e['comparison']['printer_total_mm']
+            if (len(heads)!=4 or any(h['head']!=i or type(h['net_mm']) not in (int,float)
+                    or not math.isfinite(h['net_mm']) or h['net_mm']<0 for i,h in enumerate(heads))
+                    or e['comparison'].get('matches') is not True
+                    or type(total) not in (int,float) or not math.isfinite(total) or total<=0
+                    or abs(math.fsum(h['net_mm'] for h in heads)-total)>.102):
+                return None
+            from motion_allocation import provisional_allocation
+            allocations=provisional_allocation(heads,e['start'],e['start'],plan)
+            if any(a['spool_id']!=bindings.get(str(a['head'])) or a['estimated_g'] is None for a in allocations):
+                return None
+            totals={str(a['head']):round(a['estimated_g']*1000) for a in allocations}
+            # A captured zero on an original head is known, not missing data.
+            for channel in bindings:
+                if heads[int(channel)]['net_mm']==0:totals[channel]=0
+            return totals or None
+        except (ValueError,KeyError,TypeError,IndexError):
+            return None
+
+    def preview(self,key,layer=None,*,manual=False,for_review=False):
         row=self.db.execute('SELECT * FROM uid_motion_captures WHERE key=?',(key,)).fetchone()
         if row is None or not row['history']:raise ValueError('No bound history')
         history=json.loads(row['history'])
         if history['status'] not in TERMINAL:raise ValueError('Terminal job required')
         job=self.db.execute('SELECT * FROM uid_jobs WHERE job_key=?',(key,)).fetchone()
-        if job['state']!='active' or job['last_sequence']>=0:raise ValueError('Already accounted or resolved')
+        # Displaying a saved total remains useful after a partial debit or a
+        # close-without-deduction. This does not authorize another debit.
+        if not for_review and (job['state']!='active' or job['last_sequence']>=0):
+            raise ValueError('Already accounted or resolved')
         saved=self.db.execute('SELECT * FROM uid_recovery_profiles WHERE history_key=?',(row['history_key'],)).fetchone()
         if saved is None or saved['quarantined']:raise ValueError('No trusted saved plan')
         profile=json.loads(saved['profile'])
@@ -67,8 +100,12 @@ class Recovery:
             raise ValueError('Conflicting history identity; reconciliation unavailable')
         if not manual and any('automatic' in r.lower() or 'mapping' in r.lower() or 'identity' in r.lower() for r in reasons):
             raise ValueError('Automatic transition or ambiguous identity remains blocked')
+        events=[json.loads(r[0]) for r in self.db.execute('SELECT payload FROM uid_replacement_events WHERE job_key=? ORDER BY ordinal',(key,))]
+        observed=None if events else self._observed_totals(row,profile,bindings)
         counter=history.get('filament_used');totals={};ranges=None
-        if type(counter) in (int,float) and math.isfinite(counter) and counter>0 and len(used)==1:
+        if observed:
+            totals=observed;basis='observed_motion_estimate'
+        elif type(counter) in (int,float) and math.isfinite(counter) and counter>0 and len(used)==1:
             i=used[0];totals[str(mapping[i])]=mass(counter,profile['parameters'][i]);basis='printer_history_estimate'
         elif history['status']=='completed':
             totals={str(mapping[i]):round(weights[i]*1000) for i in used};basis='completed_slicer_estimate'
@@ -79,8 +116,25 @@ class Recovery:
             ranges={str(mapping[i]):[mass(data['low_mm'][i],profile['parameters'][i]),mass(data['high_mm'][i],profile['parameters'][i])] for i in used}
             basis='layer_range_estimate'
         else:raise ValueError('No usable history counter; layer estimate requires an explicit layer')
+        by_spool={}
+        if events:
+            # Unknown boundaries do not erase the known overall counter. Keep
+            # its total for manual distribution, without inventing spool shares.
+            if len(used)!=1 or basis!='printer_history_estimate':by_spool=None
+            else:
+                logical=used[0];channel=str(mapping[logical]);sid=bindings[channel];boundary=0
+                for event in events:
+                    if (not event['proven'] or event['channel']!=channel or event['old_spool_id']!=sid
+                            or not boundary<=event['counter_mm']<=counter or not event['new_spool_id']):
+                        by_spool=None;break
+                    by_spool[sid]=by_spool.get(sid,0)+mass(event['counter_mm'],profile['parameters'][logical])-mass(boundary,profile['parameters'][logical])
+                    boundary=event['counter_mm'];sid=event['new_spool_id']
+                if by_spool is not None:by_spool[sid]=by_spool.get(sid,0)+mass(counter,profile['parameters'][logical])-mass(boundary,profile['parameters'][logical])
+        else:
+            for channel,amount in totals.items():by_spool[bindings[channel]]=by_spool.get(bindings[channel],0)+amount
         revision=hashlib.sha256(json.dumps([dict(row),dict(job),dict(saved),layer],sort_keys=True).encode()).hexdigest()
         return dict(job_key=key,history_status=history['status'],basis=basis,totals_mg=totals,ranges_mg=ranges,
+                    totals_by_spool_mg=by_spool,
                     original_spools=bindings,revision=revision,requires_confirmation=True,authorizes_debit=False,
                     warning='Estimated usage only. Spool continuity and unobserved automatic changes require review.')
 
@@ -231,15 +285,23 @@ class Recovery:
                     or placement['token'] != accounting.catalog.SAVED_PLACEMENT):
                 raise ValueError('Original manual placement is not confirmed')
 
-    def manual_segments(self,key,plan,history,ctx,status,accounting,fleet,events,digest):
-        """Apply explicit paused UID segments in one transaction; never full plan on cancel."""
+    def manual_segments(self,key,plan,history,ctx,status,accounting,fleet,events,digest,*,observed_end=None):
+        """Apply observed same-head spool segments atomically; never full plan on cancel."""
         from tracker_uid_accounting import mg
+        from tracker_printer_capabilities import manual_available
+        terminal=history['status']
+        if terminal not in ('completed','cancelled'):raise ValueError('Terminal history required')
+        if status['print_stats']['state'] != ('complete' if terminal=='completed' else 'cancelled'):
+            raise ValueError('Terminal state mismatch')
+        if (history['filename']!=plan['filename'] or status['print_stats']['filename']!=plan['filename']
+                or history['start_time']!=plan['started_at'] or digest!=plan['file_sha256']):
+            raise ValueError('Segment job identity mismatch')
         if any(not e['proven'] for e in events):raise ValueError('Replacement boundary needs manual review')
         used=[i for i,w in enumerate(plan['logical_weights']) if w>0]
         if len(used)!=1:raise ValueError('Multiple tools need manual distribution')
         logical=used[0];channel=str(plan['mapping'][logical]);parameter=plan['parameters'][logical]
         job=accounting.job(key);original=next(t for t in job['tools'] if t['channel']==channel)
-        sid=original['spool_id'];uid=original['uid'];counter=0.;totals={};expected={sid:mg(ctx['start']['spools'][sid]['remaining_g'])}
+        sid=original['spool_id'];uid=original['uid'] or None;counter=0.;totals={};expected={sid:mg(ctx['start']['spools'][sid]['remaining_g'])}
         for e in events:
             if e['channel']!=channel or e['old_spool_id']!=sid or e['old_uid']!=uid or e['counter_mm']<counter:
                 raise ValueError('Replacement chain inconsistent')
@@ -249,18 +311,35 @@ class Recovery:
             sid=e['new_spool_id'];uid=e['new_uid'];counter=e['counter_mm']
             if not sid or sid in expected:raise ValueError('Repeated spool in replacement chain needs review')
             expected[sid]=e['new_remaining_mg']
-        end=history.get('filament_used')
+        end=observed_end if observed_end is not None else history.get('filament_used')
         if type(end) in (int,float) and math.isfinite(end) and end>0:
             if end<counter:raise ValueError('Terminal counter reset')
-            remainder=mass(end,parameter)-mass(counter,parameter);source='history_counter_and_paused_uid_segments'
-        else:
+            remainder=mass(end,parameter)-mass(counter,parameter)
+            source=('observed_motion' if observed_end is not None else 'history_counter')+'_and_paused_uid_segments'
+        elif terminal=='completed':
             remainder=mg(plan['logical_weights'][logical])-sum(totals.values());source='slicer_plan_and_paused_uid_segments'
+        else:raise ValueError('Cancellation requires an actual terminal counter')
         if remainder<0:raise ValueError('Plan contradicts replacement counters')
         totals[sid]=totals.get(sid,0)+remainder
         obs=fleet.get(job['printer_id'],{})
-        if obs.get('state')!='ready' or obs.get('channels',{}).get(channel,{}).get('state')!='present' or obs['channels'][channel].get('uid')!=uid:
-            raise ValueError('Final replacement UID not confirmed')
-        if sum(o.get('uid')==uid and o.get('state')=='present' for printer in fleet.values() for o in printer.get('channels',{}).values())!=1:raise ValueError('Replacement UID conflicts across printers')
+        if all(e.get('identity_mode')=='manual' for e in events):
+            current=self.db.execute('SELECT * FROM manual_assignments WHERE printer_id=? AND channel=?',(job['printer_id'],channel)).fetchone()
+            journal=self.db.execute('SELECT payload FROM uid_replacement_state WHERE job_key=?',(key,)).fetchone()
+            journal=json.loads(journal[0]) if journal else {}
+            if (not manual_available(obs) or not current or not current['confirmed']
+                    or current['spool_id']!=sid or current['version']!=events[-1]['new_assignment_version']
+                    or journal.get('gap') or journal.get('blocked') or journal.get('runout')
+                    or journal.get('spool_id')!=sid
+                    or obs.get('channels',{}).get(channel,{}).get('state') in ('present','conflict')):
+                raise ValueError('Final manual replacement continuity not confirmed')
+            source=source.replace('_uid_segments','_manual_segments')
+        else:
+            if any(e.get('identity_mode')=='manual' for e in events):raise ValueError('Mixed identity modes require review')
+            if obs.get('state')!='ready' or obs.get('channels',{}).get(channel,{}).get('state')!='present' or obs['channels'][channel].get('uid')!=uid:
+                raise ValueError('Final replacement UID not confirmed')
+            if sum(o.get('uid')==uid and o.get('state')=='present' for printer in fleet.values() for o in printer.get('channels',{}).values())!=1:raise ValueError('Replacement UID conflicts across printers')
+        if type(plan.get('auto_replenish')) is not bool or status['print_task_config'].get('auto_replenish_filament')!=plan['auto_replenish']:
+            raise ValueError('Automatic replacement mode changed')
         if status['print_task_config']['extruder_map_table']!=plan['mapping'] or status['print_task_config']['extruders_replenished']!=[0,1,2,3]:
             raise ValueError('Manual and automatic replacements cannot be combined')
         if self.db.execute('SELECT 1 FROM uid_manual_resolutions WHERE job_key=?',(key,)).fetchone():raise ValueError('Manually closed job')
@@ -280,5 +359,37 @@ class Recovery:
             self.db.execute('UPDATE uid_job_tools SET used_mg=? WHERE job_key=? AND channel=?',(sum(totals.values()),key,channel))
             self.db.execute('INSERT INTO uid_usage_events VALUES(?,?,?)',(key,1,receipt))
             self.db.execute('INSERT INTO uid_recovery_receipts VALUES(?,?)',(key,receipt))
-            self.db.execute("UPDATE uid_jobs SET state='completed',last_sequence=1 WHERE job_key=?",(key,))
+            self.db.execute('UPDATE uid_jobs SET state=?,last_sequence=1 WHERE job_key=?',(terminal,key))
         return dict(status='applied',totals_by_spool_mg=totals,estimate_source=source)
+
+    def finish_segments(self,key,evidence,accounting,fleet):
+        """Observed cancellation/completion with deliberate feeder identity change."""
+        job=accounting.job(key)
+        if job['state'] in ('completed','cancelled'):return {'status':'duplicate'}
+        capture=self.db.execute('SELECT * FROM uid_motion_captures WHERE key=?',(key,)).fetchone()
+        saved=self.db.execute('SELECT * FROM uid_recovery_profiles WHERE history_key=?',(capture['history_key'],)).fetchone()
+        if not saved or saved['quarantined']:raise ValueError('No trusted replacement plan')
+        history=json.loads(capture['history']);plan=json.loads(saved['profile'])
+        ctx=json.loads(self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?',(key,)).fetchone()[0])
+        if (evidence.get('continuous') is not True or evidence.get('complete') is not True
+                or evidence.get('mapping_consistent') is not True or evidence.get('counter_reset') is True
+                or json.dumps([evidence['epoch'],evidence['capture_id']])!=ctx['source']
+                or evidence['start']!=ctx['start'] or evidence['profile']['started_at']!=plan['started_at']
+                or evidence['profile']['filename']!=plan['filename']
+                or evidence['profile'].get('file_sha256')!=plan['file_sha256']
+                or evidence['profile'].get('mapping')!=plan['mapping']):
+            raise ValueError('Continuous observed segment capture required')
+        comparison=evidence['comparison'];end=comparison.get('printer_total_mm')
+        if (comparison.get('matches') is not True or type(end) not in (float,int) or not math.isfinite(end)
+                or end<=0):
+            raise ValueError('Verified segment motion counter required')
+        used=[i for i,w in enumerate(plan['logical_weights']) if w>0]
+        if len(used)!=1:raise ValueError('Multiple tools need manual distribution')
+        head=plan['mapping'][used[0]];heads=evidence['heads']
+        if len(heads)!=4 or any(h['head']!=i or not math.isfinite(h['net_mm']) or h['net_mm']<0 or (i!=head and h['net_mm']>0) for i,h in enumerate(heads)) or abs(heads[head]['net_mm']-end)>.102:
+            raise ValueError('Segment head motion mismatch')
+        from tracker_uid_print_state import read_state
+        status=read_state(self.db,key).get('status',{})
+        events=[json.loads(r[0]) for r in self.db.execute('SELECT payload FROM uid_replacement_events WHERE job_key=? ORDER BY ordinal',(key,))]
+        return self.manual_segments(key,plan,history,ctx,status,accounting,fleet,events,plan['file_sha256'],
+                                    observed_end=heads[head]['net_mm'])

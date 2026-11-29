@@ -38,8 +38,10 @@ def test_user_shell_offline_plan_manual_confirmation_and_screens(bench,tmp_path)
             assert page.locator('#lang-picker option').count()==5
             page.locator('#nav-overview').click()
             page.get_by_text('Прогноз нарезки',exact=True).wait_for()
-            page.wait_for_function("document.getElementById('forecast-status').textContent.includes('Назначение или остаток не подтверждены')")
-            assert page.locator('#forecast-status').evaluate('(e)=>getComputedStyle(e).color')=='rgb(148, 163, 184)'
+            # Original heads are known immediately after slicing; this fixture
+            # has no confirmed balance for the second head.
+            assert page.locator('#forecast-status').inner_text()=='Сверьте остатки катушек'
+            assert page.locator('#forecast-status').evaluate('(e)=>e.style.color')==''
             assert 'Уже учтено: 0' in page.locator('#review-content').inner_text()
             page.screenshot(path=str(screenshots/'overview.png'),full_page=True)
             page.locator('#nav-spools').click()
@@ -61,7 +63,8 @@ def test_user_shell_offline_plan_manual_confirmation_and_screens(bench,tmp_path)
             assert '0,8' in page.locator('#latest-accounting').inner_text()
             page.locator('#latest-accounting').get_by_role('button',name='Раскрыть задание').click()
             page.locator('#uid-history-dialog[open]').wait_for()
-            assert '0,8' in page.locator('.uid-saved-plan').inner_text()
+            # The correction dialog retains the ledger's exact gram amount.
+            assert '0,75 г' in page.locator('.uid-saved-plan').inner_text()
             page.locator('#uid-history-dialog .gd-header .gd-close').click()
             assert not errors,errors
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')

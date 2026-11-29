@@ -1,0 +1,108 @@
+name: Tracker 2.1.1 Windows stable verification
+on:
+  push:
+    branches: ['release/2.1.1']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.9'
+          architecture: x64
+      - name: Install pinned build and test dependencies
+        run: python -m pip install -r requirements/runtime.txt -r requirements/sender.txt pyinstaller==6.22.3 websocket-client==1.8.0 pytest==8.4.2 pytest-timeout==2.3.1 playwright==1.56.0 aiohttp==3.11.18 pywin32==311 pywinauto==0.6.9
+      - run: python -m playwright install chromium
+      - name: Accounting, cancellation, forecast and review regression
+        env:
+          TRACKER_BENCH_HEADLESS: '1'
+        run: >-
+          python -m pytest -q --timeout=90
+          tests/test_uid_accounting.py tests/test_manual_without_uid.py
+          tests/test_user_launch.py tests/test_native_startup_tray.py tests/test_user_tray.py
+          tests/test_desktop_inventory.py tests/test_uid_forecast.py tests/test_error_forecast.py
+          tests/test_forecast_saved_assignments.py tests/test_forecast_library_layout.py
+          tests/test_uid_motion_adapter.py tests/test_uid_motion_barriers.py tests/test_uid_motion_lifecycle.py
+          tests/test_uid_recovery.py tests/test_uid_recorder_cancel.py tests/test_uid_history_review.py
+          tests/test_uid_calculated_history.py tests/test_history_review_ui.py tests/test_history_delivery_flow.py
+          tests/test_history_only_review_ui.py tests/test_history_observed_prefill.py
+          tests/test_resumed_print_accounting.py tests/test_resumed_print_live.py
+          tests/test_cancel_motion.py tests/test_cancel_motion_authority.py
+          tests/test_cancelled_usage_proposal.py tests/test_cancelled_history_status.py
+          tests/test_stop_error_runout.py tests/test_print_end_reminders.py
+          --junitxml=output/verification/windows-tests.xml
+      - name: Build stable EXE
+        run: python -m PyInstaller --clean --noconfirm --distpath output/native-dist --workpath output/native-build packaging/TrackerUser.spec
+      - name: Package and extract the exact archive for acceptance
+        shell: pwsh
+        run: |
+          python scripts/package_tracker_21.py --app output/native-dist/Snapmaker-Tracker --output output/release --platform Windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive output/release/Snapmaker-Tracker-2.1.1-Windows-x64.zip -DestinationPath output/extracted
+          $exe = (Resolve-Path 'output/extracted/Snapmaker-Tracker-2.1.1-Windows-x64/Snapmaker-Tracker/Snapmaker-Tracker.exe').Path
+          if ((Get-Item $exe).VersionInfo.ProductVersion -ne '2.1.1') { throw 'Wrong EXE version' }
+          $build = Get-Content output/extracted/Snapmaker-Tracker-2.1.1-Windows-x64/Snapmaker-Tracker/_internal/tracker_build.json | ConvertFrom-Json
+          if ($build.commit -ne $env:GITHUB_SHA -or $build.dirty) { throw 'Build does not match clean source commit' }
+          "TRACKER_TEST_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "TRACKER_TEST_SHA=$sha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real packaged native Windows window and tray
+        run: python dev/labs/uid_candidate_bench/run.py --exe "$env:TRACKER_TEST_EXE" --output output/verification/native-window
+      - name: Actual WebView2 forecast and manual history flow
+        run: python dev/labs/uid_candidate_bench/resumed.py --exe "$env:TRACKER_TEST_EXE" --output output/verification/native-webview2 --only-manual-history --require-direct-spool-selection
+      - name: Packaged stop, error, resume and restart without duplicates
+        run: python dev/labs/uid_candidate_bench/error_forecast.py --exe "$env:TRACKER_TEST_EXE" --output output/verification/forecast-accounting --version 2.1.1 --expected-sha "$env:TRACKER_TEST_SHA"
+      - name: Packaged error cancellation and manual replacement
+        run: python dev/labs/stop_error_runout/acceptance.py --exe "$env:TRACKER_TEST_EXE" --output output/verification/stop-error-runout --cases error_state_cancel runout_manual
+      - name: Packaged colored spool selection
+        run: python dev/labs/uid_candidate_bench/spool_picker.py --exe "$env:TRACKER_TEST_EXE" --output output/verification/spool-picker
+      - name: Verify all results and record hashes
+        shell: python
+        run: |
+          import hashlib, json, os, pathlib, xml.etree.ElementTree as ET
+          out = pathlib.Path('output/release')
+          root = pathlib.Path('output/verification')
+          checks = {name: json.loads((root/name/'results.json').read_text(encoding='utf-8')) for name in (
+              'native-window', 'native-webview2', 'forecast-accounting', 'stop-error-runout', 'spool-picker')}
+          for name, result in checks.items():
+              assert result.get('success', result.get('passed', True)), name
+              assert all(row['passed'] for row in result.get('results', [])), name
+              if 'version' in result: assert result['version'] == '2.1.1', name
+              if 'executable_sha256' in result: assert result['executable_sha256'] == os.environ['TRACKER_TEST_SHA'], name
+          assert checks['native-window']['native_windows_tray_verified']
+          assert checks['native-webview2']['native_webview2']
+          assert checks['native-webview2']['commit'] == os.environ['GITHUB_SHA']
+          suite = ET.parse(root/'windows-tests.xml').getroot()[0]
+          assert suite.get('failures') == suite.get('errors') == '0'
+          report = dict(version='2.1.1', platform='Windows x64', commit=os.environ['GITHUB_SHA'],
+              executable_sha256=os.environ['TRACKER_TEST_SHA'], native_window_and_tray_verified=True,
+              native_webview2_verified=True, real_printer_used=False, installed_profile_used=False,
+              error_resume='simulator only', tests=suite.attrib, checks=checks,
+              workflow_run=os.environ['GITHUB_SERVER_URL']+'/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID'])
+          (out/'WINDOWS-VERIFICATION.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+          archive = out/'Snapmaker-Tracker-2.1.1-Windows-x64.zip'
+          (out/(archive.name+'.sha256')).write_text(hashlib.sha256(archive.read_bytes()).hexdigest()+'  '+archive.name+'\n')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stable-2.1.1-windows-evidence
+          path: output/verification/
+          if-no-files-found: ignore
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-2.1.1-windows-package
+          path: |
+            output/release/Snapmaker-Tracker-2.1.1-Windows-x64.zip
+            output/release/Snapmaker-Tracker-2.1.1-Windows-x64.zip.sha256
+            output/release/WINDOWS-VERIFICATION.json
+          if-no-files-found: error
+          retention-days: 30

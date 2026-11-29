@@ -21,12 +21,17 @@ class MotionLifecycle:
         self.recovery = Recovery(self.db)
         from tracker_uid_replacements import Replacements
         self.replacements = Replacements(self.db)
+        from tracker_uid_print_state import PrintState
+        self.print_state = PrintState(self.db)
         self.db.executescript('''
             CREATE TABLE IF NOT EXISTS uid_motion_captures (
                 key TEXT PRIMARY KEY, printer_id TEXT NOT NULL, source TEXT NOT NULL,
                 observed REAL NOT NULL, filename TEXT NOT NULL, history_key TEXT UNIQUE,
                 history TEXT, evidence TEXT, session TEXT NOT NULL,
                 UNIQUE(printer_id,source));
+            CREATE TABLE IF NOT EXISTS uid_history_capture_links (
+                capture_key TEXT PRIMARY KEY, review_key TEXT NOT NULL UNIQUE,
+                history_key TEXT NOT NULL, reason TEXT NOT NULL);
         ''')
         # A new owner cannot certify uninterrupted motion from a previous owner.
         for row in self.db.execute("SELECT DISTINCT c.printer_id FROM uid_motion_captures c JOIN uid_jobs j ON j.job_key=c.key WHERE j.state='active'").fetchall():
@@ -84,12 +89,10 @@ class MotionLifecycle:
         # stream. An HTTP timeout is not evidence that this stream disconnected.
         # Keep only captures already bound to a trusted active-job plan; terminal
         # accounting still verifies motion/feed continuity, placement and file.
-        captures = self.db.execute("""SELECT c.history_key,p.quarantined
-            FROM uid_motion_captures c JOIN uid_jobs j ON j.job_key=c.key
-            LEFT JOIN uid_recovery_profiles p ON p.history_key=c.history_key
-            WHERE c.printer_id=? AND j.state='active'""", (printer_id,)).fetchall()
-        if not captures or any(not r['history_key'] or r['quarantined'] != 0 for r in captures):
-            self.disconnected(printer_id, reason)
+        # Binding and the verified plan may still be arriving. A missing HTTP
+        # response proves neither a socket gap nor a changed spool. Terminal
+        # accounting still requires both identity and a verified plan.
+        pass
 
     def recovery_profile(self, printer_id, history, profile):
         if history.get('status')!='in_progress':raise ValueError('Plan must be saved while job is active')
@@ -108,10 +111,29 @@ class MotionLifecycle:
         previous = self.forecast_observations.get(printer_id)
         active = history['status'] == 'in_progress' and stats.get('state') in ('printing', 'paused')
         finishing = previous and previous[0] == hk and stats.get('state') == 'complete'
-        if (active or finishing) and stats.get('filename') == history['filename']:
+        resumable_error = (previous and previous[0] == hk
+                           and history['status'] in ('in_progress', 'error')
+                           and stats.get('state') == 'error'
+                           and status.get('webhooks', {}).get('state') == 'ready')
+        if (active or finishing or resumable_error) and stats.get('filename') == history['filename']:
             self.forecast_observations[printer_id] = (hk, time.monotonic(), history['filename'], status)
-        row=self.db.execute('SELECT key FROM uid_motion_captures WHERE history_key=?',(hk,)).fetchone()
-        if row:self.replacements.observe(row['key'],status,self.adapter.service.fleet.snapshot())
+        elif stats.get('state') == 'error':
+            # A critical terminal status or a different job must immediately
+            # discard the previous forecast, even while its TTL is still fresh.
+            self.forecast_observations.pop(printer_id, None)
+        # A history-only draft has no observed print lifecycle. A late terminal
+        # poll must not change its form revision while the user enters grams.
+        row=self.db.execute("SELECT key FROM uid_motion_captures WHERE history_key=? AND session!='manual_history'",(hk,)).fetchone()
+        if row:
+            self.print_state.observe(row['key'],status)
+            self.replacements.observe(row['key'],status,self.adapter.service.fleet.snapshot())
+
+    def phase(self, printer_id, epoch, capture_id, status):
+        source=self.adapter.source(epoch,capture_id)
+        row=self.db.execute('SELECT key,filename FROM uid_motion_captures WHERE printer_id=? AND source=?',(printer_id,source)).fetchone()
+        if row and status.get('print_stats',{}).get('filename')==row['filename']:
+            self.print_state.observe(row['key'],status)
+            self.replacements.observe(row['key'],status,self.adapter.service.fleet.snapshot())
 
     def pending_print_usage(self, printer_id, monitor, heads):
         """Estimated usage still to be booked by spool, or None if uncertain."""
@@ -129,7 +151,7 @@ class MotionLifecycle:
         """Verified G-code usage for the current spool on each physical head."""
         observation = self.forecast_observations.get(printer_id)
         state = monitor.get('state')
-        active = state in ('printing', 'paused')
+        active = state in ('printing', 'paused', 'error')
         # A terminal poll can arrive before the final debit. Hold the plan
         # through that boundary until the accounting row changes atomically.
         terminal = state in ('complete', 'cancelled', 'error')
@@ -146,8 +168,15 @@ class MotionLifecycle:
             return None if active else {}
         if job and job['state'] != 'active':
             return {}
-        if (job is None or not job['mapping_valid'] or job['quarantined'] != 0
-                or time.monotonic() - checked_at >= 5 or state in ('cancelled', 'error')):
+        if state == 'error':
+            phase = self.print_state.get(job['job_key']) if job else {}
+            if (status.get('webhooks', {}).get('state') != 'ready'
+                    or phase.get('phase') in ('cancelled', 'complete')
+                    or phase.get('status', {}).get('webhooks', {}).get('state') in ('shutdown', 'error')):
+                return None
+        events=self.replacements.events(job['job_key']) if job else []
+        if (job is None or (not job['mapping_valid'] and not events) or job['quarantined'] != 0
+                or time.monotonic() - checked_at >= 5 or state == 'cancelled'):
             return None
         try:
             plan = json.loads(job['profile'])
@@ -159,6 +188,16 @@ class MotionLifecycle:
                     or validate_mapping(task['extruders_replenished']) != [0, 1, 2, 3]):
                 return None
             planned = physical_weights(plan['logical_weights'], mapping)
+            if events:
+                from tracker_uid_recovery import mass
+                used=[i for i,w in enumerate(plan['logical_weights']) if w>0]
+                if len(used)!=1 or any(not e['proven'] for e in events):return None
+                channel=str(mapping[used[0]]);last=events[-1]
+                journal=self.db.execute('SELECT payload FROM uid_replacement_state WHERE job_key=?',(job['job_key'],)).fetchone()
+                journal=json.loads(journal[0]) if journal else {}
+                if journal.get('gap') or journal.get('blocked') or spools.get(channel)!=last['new_spool_id']:return None
+                remaining=max(0,mg(plan['logical_weights'][used[0]])-mass(last['counter_mm'],plan['parameters'][used[0]]))
+                return {channel:dict(spool_id=last['new_spool_id'],planned_g=remaining/1000,pending_mg=remaining)}
         except (ValueError, KeyError, TypeError):
             return None
         tools = {row['channel']: row for row in self.db.execute(
@@ -203,7 +242,7 @@ class MotionLifecycle:
             self.db.execute('UPDATE uid_motion_captures SET evidence=? WHERE key=?', (payload, row['key']))
         return self._finish(row['key'])
 
-    def history(self, printer_id, jobs):
+    def history(self, printer_id, jobs, *, bind_only=False):
         """Process a complete polling batch; ambiguous matches never pick a winner.
 
         The 30s bound matches the collector's existing wall-clock/profile check.
@@ -229,9 +268,16 @@ class MotionLifecycle:
         # be a start observation for a subsequent print with the same name.
         captures = self.db.execute("SELECT * FROM uid_motion_captures WHERE printer_id=? AND session NOT IN ('legacy','manual_history')",
                                    (printer_id,)).fetchall()
-        candidates = {r['key']: [k for k, j in unique.items() if j['filename'] == r['filename'] and (k == r['key'] if r['key'] == r['history_key'] else abs(j['start_time']-r['observed']) <= 30)] for r in captures}
+        # A previously established history identity is immutable. It must not
+        # compete with a new print of the same file inside the 30-second window.
+        bound = {r['history_key'] for r in captures if r['history_key']}
+        candidates = {r['key']: [k for k,j in unique.items() if j['filename']==r['filename']
+            and (k==r['history_key'] if r['history_key'] else
+                 k not in bound and abs(j['start_time']-r['observed'])<=30)] for r in captures}
         results = imported
         for row in captures:
+            if bind_only and row['history_key']:
+                continue
             keys = candidates[row['key']]
             if not keys: continue
             if len(keys) != 1 or sum(keys[0] in ks for ks in candidates.values()) != 1:
@@ -242,7 +288,20 @@ class MotionLifecycle:
             hk = keys[0]
             manual = self.db.execute("SELECT key FROM uid_motion_captures WHERE history_key=? AND session='manual_history'",(hk,)).fetchone()
             if manual:
-                with self.db:self.db.execute('UPDATE uid_jobs SET mapping_valid=0 WHERE job_key=?',(row['key'],))
+                # Older collectors withheld history when a file fetch failed.
+                # Keep the user's manual draft as the sole accounting owner;
+                # retain the orphan and its starting inventory as audit evidence.
+                # Never consolidate an ambiguous match or any automatic debit.
+                terminal = unique[hk]['status'] in ('completed','cancelled','klippy_shutdown','klippy_disconnect','interrupted')
+                debited = self.db.execute('SELECT 1 FROM uid_debits WHERE job_key IN (?,?) LIMIT 1',
+                                          (row['key'],manual['key'])).fetchone()
+                if terminal and not debited and not row['history_key']:
+                    with self.db:
+                        self.db.execute('INSERT OR IGNORE INTO uid_history_capture_links VALUES(?,?,?,?)',
+                            (row['key'],manual['key'],hk,'Unique observed start linked to existing manual history draft'))
+                        self.db.execute("UPDATE uid_jobs SET state='resolved',mapping_valid=0 WHERE job_key=?",(row['key'],))
+                else:
+                    with self.db:self.db.execute('UPDATE uid_jobs SET mapping_valid=0 WHERE job_key=?',(row['key'],))
                 results.append(self.adapter._review(row['key'],'History already reserved for explicit manual accounting'))
                 continue
             if row['history_key'] and row['history_key'] != hk:
@@ -265,19 +324,28 @@ class MotionLifecycle:
                 context['start_time'] = job['start_time']
                 self.db.execute('UPDATE uid_motion_starts SET context=? WHERE job_key=?', (json.dumps(context, sort_keys=True), row['key']))
                 self.db.execute('UPDATE uid_motion_captures SET history_key=?,history=? WHERE key=?', (hk, json.dumps(job, sort_keys=True), row['key']))
-            results.append(self._finish(row['key']))
+            results.append({'status':'bound'} if bind_only else self._finish(row['key']))
         return results
 
     def _finish(self, key):
+        if self.db.execute('SELECT 1 FROM uid_history_capture_links WHERE capture_key=?',(key,)).fetchone():
+            return {'status':'held_manual_history'}
         if self.db.execute('SELECT 1 FROM uid_manual_resolutions WHERE job_key=?',(key,)).fetchone():
             return {'status':'resolved_without_debit'}
         row = self.db.execute('SELECT * FROM uid_motion_captures WHERE key=?', (key,)).fetchone()
         if not row['history'] or not row['evidence']: return {'status': 'pending'}
         history = json.loads(row['history'])
         if history['status'] == 'in_progress': return {'status': 'pending'}
+        if history['status']=='cancelled' and self.print_state.get(key).get('review_on_cancel'):
+            return self.adapter._review(key, 'Печать отменена после паузы или ошибки. Подтвердите расход.')
         evidence = json.loads(row['evidence'])
         if evidence.get('terminal_state') != history['status']:
             return self.adapter._review(key, 'Motion/history terminal states differ')
+        if self.replacements.events(key):
+            try:
+                return self.recovery.finish_segments(key,evidence,self.adapter.service.accounting,self.adapter.service.fleet.snapshot())
+            except (ValueError,KeyError,TypeError,IndexError) as exc:
+                return self.adapter._review(key,'Replacement: '+str(exc))
         if row['key'] == row['history_key']:
             if history['status'] != 'completed':
                 return self.adapter._review(key, 'Partial observation cannot account a partial print')

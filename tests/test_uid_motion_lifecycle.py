@@ -20,6 +20,30 @@ def terminal(store, head=0):
     return e
 
 
+def test_two_quick_stopped_prints_of_same_file_keep_separate_receipts(bench):
+    store,c,fleet,adapter=bench
+    life=MotionLifecycle(adapter)
+    e1=terminal(store)
+    first=start(life,'a',e1)['job_key']
+    h1=history('cancelled')
+    life.terminal('a',e1)
+    assert life.history('a',[h1])[0]['status']=='applied'
+    e2=copy.deepcopy(e1);e2['capture_id']='second-capture'
+    e2['profile']['started_at']=1020.0
+    second=start(life,'a',e2,observed=1021)['job_key']
+    h2=history('in_progress',ident='second',start=1020.0)
+    life.history('a',[h2,h1])
+    life.terminal('a',e2)
+    h2['status']='cancelled'
+    results=life.history('a',[h2,h1])
+    assert {r['status'] for r in results}=={'applied','duplicate'}
+    for key in (first,second):
+        assert adapter.service.accounting.job(key)['state']=='cancelled'
+        assert adapter.service.accounting.job(key)['mapping_valid']==1
+    assert sum(r[0] for r in c.db.execute('SELECT delta_mg FROM uid_debits'))==596
+    assert all(r['status']=='duplicate' for r in life.history('a',[h2,h1]))
+
+
 @pytest.mark.parametrize('history_first', [True, False])
 def test_automatic_late_history_and_durable_duplicate(bench, tmp_path, history_first):
     store, c, fleet, adapter = bench

@@ -115,7 +115,8 @@ def test_confirm_positions_after_uid_module_removal_restores_forecast(inventory)
     plan = dict(weights=[8.28, 0, 0, 0], colors=['#000000'], filament_types=['PLA'], plate=1)
     def preview():
         heads = l.forecast_inventory(fleet=fleet)['printers']['a']['heads']
-        return forecast_entry(plan, heads, reserve=5)
+        from tracker_orca_preprint import PreprintSelection
+        return forecast_entry(plan, heads, reserve=5, selection=PreprintSelection("a", "plan", "sha", {1: "0"}))
 
     assert preview()['status'] == 'unknown'
     before = {r['spool_id']:r['remaining_mg'] for r in l.snapshot()['spools']}

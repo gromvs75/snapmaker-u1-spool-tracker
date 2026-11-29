@@ -67,6 +67,18 @@ def test_history_only_manual_recovery_once_and_no_current_slot_guess(bench):
     assert catalog.db.execute('SELECT count(*) FROM uid_debits').fetchone()[0] == 1
 
 
+def test_background_terminal_status_does_not_invalidate_manual_history_form(bench):
+    store,catalog,fleet,adapter=bench
+    life=MotionLifecycle(adapter);review=HistoryReview(adapter.service.accounting)
+    review.observe_history('a',[history('completed')])
+    key=review.prepare_history(review.unaccounted_history('a')[0]['history_key'])['job_key']
+    opened=review.detail(key)
+    life.replacement_observe('a',history('completed'),dict(
+        print_stats=dict(state='complete',filename='job.gcode',filament_used=100)))
+    assert review.detail(key)['revision']==opened['revision']
+    assert not life.print_state.get(key)
+
+
 @pytest.mark.parametrize('state',['printing','paused'])
 def test_terminal_history_does_not_allow_manual_debit_while_printer_runs(bench,state):
     import time
@@ -101,6 +113,9 @@ def test_new_history_identity_after_error_is_not_automatically_merged(bench):
     life.history('a',[history('error'),history('completed',ident='new-after-error',start=1100.)])
     assert not catalog.db.execute('SELECT * FROM uid_debits').fetchall()
     review=HistoryReview(adapter.service.accounting)
+    # Another completed identity does not prove cancellation of this error pause.
+    assert not review.detail(key)['can_review']
+    life.history('a',[history('cancelled')])
     assert review.detail(key)['can_review']
 
 

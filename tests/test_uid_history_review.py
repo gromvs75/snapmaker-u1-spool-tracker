@@ -155,7 +155,7 @@ def test_cancelled_partial_can_add_remainder_but_final_receipt_cannot(bench):
         c.db.execute("UPDATE uid_jobs SET last_sequence=3,state='cancelled',mapping_valid=1 WHERE job_key=?",(key,))
         c.db.execute('UPDATE uid_spools SET remaining_mg=remaining_mg-300 WHERE spool_id=?',(sid,))
     assert review.detail(key)['can_review']
-    assert review.detail(key)['candidates'][0]['suggested_additional_mg']==700
+    assert review.detail(key)['candidates'][0]['suggested_additional_mg'] is None
     request=args(review,key,amount=350)
     assert review.decide(**request)['additional_mg']==350
     assert review.detail(key)['accounted_mg']==650

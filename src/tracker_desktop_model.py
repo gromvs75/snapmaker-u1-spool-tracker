@@ -36,12 +36,14 @@ def snapshot(library, history_review, fleet):
         value['pending_deliveries']=db.execute("SELECT COUNT(*) FROM uid_remote_outbox WHERE spool_id=? AND state NOT IN ('sent','resolved')",(s['spool_id'],)).fetchone()[0]
         spools[s['spool_id']]=value
     plans={};runs={};details={}
-    for row in db.execute('SELECT * FROM uid_jobs WHERE printer_id=? ORDER BY started_at',(pid,)).fetchall():
+    for row in db.execute('''SELECT * FROM uid_jobs WHERE printer_id=?
+        AND job_key NOT IN (SELECT capture_key FROM uid_history_capture_links)
+        ORDER BY started_at''',(pid,)).fetchall():
         job=dict(row);key=job['job_key'];detail=history_review.detail(key);details[key]=detail
         profile=detail['plan_source'];history=detail['history'] or {}
         amounts={}
         for d in detail['debits']:amounts[d['spool_id']]=amounts.get(d['spool_id'],0)+d['delta_mg']/1000
-        status=('committed' if job['state']=='completed' else 'cancelled' if job['state']=='cancelled'
+        status=('committed' if detail['review_block']=='already_accounted' else 'cancelled' if job['state']=='cancelled'
                 else 'active' if detail['review_block']=='observing' else 'review')
         source=(detail['receipt'] or {}).get('estimate_source')
         if source is None and job['source']=='legacy_import':source='legacy_import'
@@ -102,7 +104,7 @@ def snapshot(library, history_review, fleet):
 
 def current_print_forecast(data, lifecycle):
     monitor = data['monitor']
-    if monitor['state'] not in ('printing', 'paused'):
+    if monitor['state'] not in ('printing', 'paused', 'error'):
         return []
     bindings = {str(int(slot) - 1): sid for slot, sid in data['slots'].items()
                 if sid and data['slot_status'].get(slot) in ('recognized', 'manual_confirmed')}

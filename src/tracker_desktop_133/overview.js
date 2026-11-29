@@ -140,7 +140,7 @@
    forecast.querySelector('.forecast-mapping').hidden=false;
    forecast.querySelector('.forecast-mapping').textContent=entry.mapping_source==='orca'
     ?t('По назначениям Orca','From Orca head assignments','Nach Orca-Kopfzuordnungen','За призначеннями Orca','Según las asignaciones de Orca')
-    :t('Расчёт по цвету и типу','Estimated by color and type','Schätzung nach Farbe und Typ','Розрахунок за кольором і типом','Estimación por color y tipo');
+    :t('По нарезке · исходные головки','From slice · original heads','Nach Slicing · ursprüngliche Köpfe','За нарізкою · початкові головки','Según laminado · cabezales originales');
   }
   const label=t('Материал','Material','Material','Матеріал','Material');
   const rowsByHead=new Map(entry.rows.map(row=>[row.tool,row]));

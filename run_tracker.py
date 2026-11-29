@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the 2.0 candidate from this integration checkout, with separate data."""
+"""Run Tracker 2.1.1 from source, using the existing 2.1 profile."""
 from pathlib import Path
 import sys
 

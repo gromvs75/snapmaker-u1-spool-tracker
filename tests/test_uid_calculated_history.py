@@ -9,6 +9,7 @@ from tracker_uid_motion_lifecycle import MotionLifecycle
 def test_next_slice_uses_the_unbooked_plan_of_the_same_spool(bench):
     from tracker_desktop_model import current_print_forecast
     from tracker_uid_forecast import forecast_entry
+    from tracker_orca_preprint import PreprintSelection
 
     _, catalog, fleet, adapter = bench
     fleet.states = {'a': snapshot('a', {'3': '04112233', '1': '04AABBCC'})}
@@ -45,7 +46,8 @@ def test_next_slice_uses_the_unbooked_plan_of_the_same_spool(bench):
         pending = life.pending_print_usage('a', monitor, heads)
         for head in heads:
             head['active_print_mg'] = None if pending is None else pending.get(head['spool']['spool_id'], 0)
-        return forecast_entry(upcoming, heads, reserve=5)
+        return forecast_entry(upcoming, heads, reserve=5,
+                              selection=PreprintSelection("a", "next.gcode", "next", {1: "3", 2: "1"}))
 
     monitor['state'] = 'complete'
     life.replacement_observe('a', history('completed', ident='older'),

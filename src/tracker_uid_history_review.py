@@ -107,15 +107,35 @@ class HistoryReview:
         manual_selection = job['source']=='printer_history'
         ids.update(amounts)
         candidates = [dict(r) for r in self.db.execute('SELECT spool_id,name,uid,remaining_mg FROM uid_spools ORDER BY spool_id') if manual_selection or r['spool_id'] in ids]
+        history = json.loads(capture['history']) if capture.get('history') else None
+        interrupted = job['state']=='cancelled' or (history or {}).get('status') in (
+            'cancelled','error','interrupted','klippy_shutdown','klippy_disconnect')
+        proposal = None
+        if history and not manual_selection:
+            # A stopped print must never suggest the full slicer plan. Reuse the
+            # read-only recovery estimate, with its identity/mapping checks.
+            from tracker_uid_recovery import Recovery
+            recovery = Recovery.__new__(Recovery)
+            recovery.db = self.db
+            try:
+                proposal = recovery.preview(job_key,for_review=True)
+            except (ValueError,KeyError,TypeError,IndexError):
+                pass
         reservations = {r[0] for r in self.db.execute("SELECT t.spool_id FROM uid_job_tools t JOIN uid_jobs j USING(job_key) WHERE j.state='active' AND j.job_key<>?",(job_key,))}
         for r in self.db.execute("SELECT e.payload FROM uid_replacement_events e JOIN uid_jobs j USING(job_key) WHERE j.state='active' AND j.job_key<>?",(job_key,)):
             reservations.add(json.loads(r[0]).get('new_spool_id'))
         for s in candidates:
             s['accounted_mg'] = amounts.get(s['spool_id'],0)
             s['reserved'] = s['spool_id'] in reservations
+            s['channels'] = [t['channel'] for t in tools if t['spool_id']==s['spool_id']]
+            s['estimated_total_mg'] = (proposal['totals_by_spool_mg'].get(s['spool_id'])
+                if proposal and proposal['totals_by_spool_mg'] is not None else None)
             planned = sum(p['planned_mg'] for p in plan if p['spool_id']==s['spool_id'])
             # Never assign the full plan to the original spool across a swap.
             s['suggested_additional_mg'] = None if events or not plan or ((profile or {}).get('legacy_import') and not profile.get('legacy_mapping_verified')) else max(0,planned-s['accounted_mg'])
+            if interrupted or proposal:
+                s['suggested_additional_mg'] = None if proposal is None or proposal['totals_by_spool_mg'] is None else max(0,
+                    proposal['totals_by_spool_mg'].get(s['spool_id'],0)-s['accounted_mg'])
         remote = []
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='uid_remote_outbox'").fetchone():
             remote = [dict(r) for r in self.db.execute('SELECT * FROM uid_remote_outbox WHERE job_key=?',(job_key,))]
@@ -126,20 +146,57 @@ class HistoryReview:
             accounted_mg=sum(amounts.values()),debits=debits,replacements=events,reasons=reasons,remote_operations=remote,
             decisions=decisions,receipt=json.loads(receipt[0]) if receipt else None,
             uncertain=any(r['state'] in ('sending','uncertain') for r in remote))
+        value['usage_proposal'] = proposal
         value['manual_spool_selection'] = manual_selection
         if manual_selection:
             latest = self.db.execute('SELECT status FROM uid_printer_history WHERE history_key=?',(capture.get('history_key'),)).fetchone()
             if latest and value['history']:value['history']['status']=latest['status']
-        # Closing without a debit fences automatic replay, but does not prevent
-        # a later explicit correction. A final accounting receipt is immutable.
-        value['can_review'] = bool(not value['receipt'] and (
+        # A cancelled state (or a partial debit) alone is not proof of final
+        # accounting. apply() atomically stores the terminal usage event and
+        # cumulative tool totals; recognize that same evidence after restart.
+        final_usage = False
+        if job['state']=='cancelled':
+            row = self.db.execute('SELECT payload FROM uid_usage_events WHERE job_key=? AND sequence=?',
+                                  (job_key,job['last_sequence'])).fetchone()
+            try:
+                event = json.loads(row[0]) if row else None
+                final_usage = (isinstance(event,list) and len(event)==4
+                    and event[:2]==['cancelled',job['source']]
+                    and event[2] in ('executed_gcode','motion_estimate')
+                    and event[3]=={t['channel']:t['used_mg'] for t in tools})
+            except (ValueError,TypeError):
+                pass
+        accounted = bool(value['receipt'] or job['state']=='completed' or final_usage)
+        # Closing without a debit still permits an explicit later correction.
+        value['can_review'] = bool(not accounted and (
             job['state'] in ('resolved','cancelled') or
             job['state']=='active' and (not job['mapping_valid'] or
                 (value['history'] or {}).get('status') in ('completed','cancelled','error','klippy_shutdown','klippy_disconnect','interrupted')) or
             job['state']=='review' and job['source'] in ('legacy_import','printer_history')))
-        value['review_block'] = ('already_accounted' if value['receipt'] or job['state']=='completed'
+        value['review_block'] = ('already_accounted' if accounted
                                 else 'observing' if job['state']=='active' and job['mapping_valid'] and not value['can_review']
                                 else '' if value['can_review'] else 'unavailable')
+        # An error is resumable until cancellation or an explicit critical
+        # terminal history entry. Mapping uncertainty does not end a pause.
+        from tracker_uid_print_state import read_state
+        phase=read_state(self.db,job_key)
+        terminal_status=(value['history'] or {}).get('status')
+        terminal_known=terminal_status in ('completed','cancelled','klippy_shutdown','klippy_disconnect','interrupted')
+        if not accounted and not terminal_known and (terminal_status=='error' or
+                phase.get('phase') in ('printing','paused','error')):
+            value.update(can_review=False,review_block='observing')
+        value['print_state']=phase.get('phase')
+        value['awaiting']=phase.get('awaiting')
+        link=self.db.execute('SELECT review_key FROM uid_history_capture_links WHERE capture_key=?',(job_key,)).fetchone()
+        if link:
+            value.update(can_review=False,review_block='linked_history',review_job_key=link[0])
+        original=self.db.execute('''SELECT s.context FROM uid_motion_starts s
+            LEFT JOIN uid_history_capture_links l ON l.capture_key=s.job_key
+            WHERE s.job_key=? OR l.review_key=?''',(job_key,job_key)).fetchone()
+        initial=json.loads(original[0]).get('start',{}).get('spools',{}) if original else {}
+        for candidate in value['candidates']:
+            before=initial.get(candidate['spool_id'],{}).get('remaining_g')
+            candidate['initial_remaining_mg']=round(before*1000) if type(before) in (int,float) and math.isfinite(before) else None
         value['revision'] = hashlib.sha256(encoded(value).encode()).hexdigest()
         return value
 
@@ -157,6 +214,7 @@ class HistoryReview:
             detail = self.detail(job_key)
             if detail['revision']!=expected_revision: raise ValueError('Данные изменились. Откройте задание заново.')
             if not detail['can_review']:
+                if detail['review_block']=='observing':raise ValueError('Принтер печатает, на паузе или ожидает решения после ошибки.')
                 raise ValueError('Задание уже закрыто или учтено.')
             if action!='defer':
                 if confirmed is not True: raise ValueError('Подтвердите завершение задания и выбранное действие.')
@@ -166,7 +224,10 @@ class HistoryReview:
                 if printer_available(snapshot):
                     observation=observation or {}
                     checked=observation.get('checked_at')
-                    if (observation.get('state') not in ('standby','complete','cancelled','error')
+                    allowed=('standby','complete','cancelled')
+                    if (detail.get('history') or {}).get('status') in ('klippy_shutdown','klippy_disconnect','interrupted'):
+                        allowed+=('error',)
+                    if (observation.get('state') not in allowed
                             or type(checked) not in (float,int) or not 0<=time.monotonic()-checked<=3
                             or observation.get('connection_token')!=self.accounting.catalog.connection_token(snapshot)):
                         raise ValueError('Принтер печатает, на паузе или проверка состояния устарела. Повторите после завершения.')

@@ -88,6 +88,16 @@ class UidWindow:
                 self._window.evaluate_js('window.showLatestForecast && window.showLatestForecast()')
         threading.Thread(target=open_view,daemon=True).start()
 
+    def show_print_history(self):
+        """Restore the existing window and show history without confirming usage."""
+        def open_view():
+            self.show()
+            while not self._ready and not self._quitting:
+                if self._tray_stop.wait(.1):return
+            if not self._quitting:
+                self._window.evaluate_js("document.getElementById('nav-history')?.click()")
+        threading.Thread(target=open_view,daemon=True).start()
+
     def _watch_forecast(self, tray):
         import logging
         from tracker_user_tray import tray_model, build_menu, create_tray_icon

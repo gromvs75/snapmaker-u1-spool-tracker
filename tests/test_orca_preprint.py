@@ -1,6 +1,7 @@
 from base64 import b64encode
 from contextlib import contextmanager
 from hashlib import sha256
+import pytest
 
 from dev.observer_fixture import payload
 from tracker_desktop_model import forecast_view
@@ -67,7 +68,7 @@ def test_live_mix_remap_updates_cards_and_tray_without_changing_balances(tmp_pat
                                 b'; filament_type = PLA;PLA;PLA;PLA\n; printer_model',
         )
         path.write_bytes(content)
-        dialog = (URL, controls())
+        dialog = None
         calls = []
 
         def read_context(address):
@@ -81,6 +82,12 @@ def test_live_mix_remap_updates_cards_and_tray_without_changing_balances(tmp_pat
         forecast = SliceForecast(session, root, orca=OrcaPreprint(read_dialog, read_context))
         forecast.poll()
         forecast.observer.settle = 0
+        sliced = forecast.poll()
+        original = forecast_view(sliced, 'u1')['entries'][0]
+        assert original['mapping_source'] == 'slice'
+        assert [row['tool'] for row in original['rows']] == ['T0', 'T1']
+        assert tray_model(sliced)['orca_event'] is None
+        dialog = (URL, controls())
         initial = forecast.poll()
         first_orca = tray_model(initial)['orca_event']
         assert first_orca[1] == ((1, '0'), (2, '1'))
@@ -105,8 +112,17 @@ def test_live_mix_remap_updates_cards_and_tray_without_changing_balances(tmp_pat
         assert model['event'] == tray_model(initial)['event']
         assert model['mapping'] == 'По назначениям Orca'
         assert 'Нужно 21,44 г' in tray_model(snapshot)['heads'][3]['title']
-        assert forecast_view(snapshot, 'other')['entries'][0].get('mapping_source') is None
+        assert forecast_view(snapshot, 'other')['entries'][0]['mapping_source'] == 'slice'
         assert calls == [preprint_address(URL)]
+
+        dialog = None
+        closed = forecast.poll()
+        retained = forecast_view(closed, 'u1')['entries'][0]
+        assert retained['mapping_source'] == 'orca'
+        assert retained['rows'] == current['rows']
+        assert tray_model(closed)['orca_event'] is None
+        assert tray_model(closed)['mapping'] == 'По назначениям Orca'
+        assert [r['tool'] for r in forecast_view(closed, 'other')['entries'][0]['rows']] == ['T0', 'T1']
 
         dialog = (URL, controls('3'))
         unassigned = forecast_view(forecast.poll(), 'u1')['entries'][0]
@@ -127,13 +143,20 @@ def test_live_mix_remap_updates_cards_and_tray_without_changing_balances(tmp_pat
         assert tray_model(closed)['orca_permission_required']
         assert forecast_view(closed, 'u1')['orca_permission_required']
         current = forecast_view(closed, 'u1')['entries'][0]
-        assert 'mapping_source' not in current
+        assert current['mapping_source'] == 'slice'
+        assert [r['tool'] for r in current['rows']] == ['T0', 'T1']
         assert tray_model(closed)['orca_event'] is None
 
         dialog = (URL, controls('4'))
         read_dialog.permission_required = False
         reopened = tray_model(forecast.poll())['orca_event']
         assert reopened[0] != first_orca[0] and reopened[1] == model['orca_event'][1]
+        dialog = None
+        path.write_bytes(content.replace(b'21.44', b'9.31'))
+        forecast.poll()
+        resliced = forecast_view(forecast.poll(), 'u1')['entries'][0]
+        assert resliced['mapping_source'] == 'slice'
+        assert [(r['tool'], r['used']) for r in resliced['rows']] == [('T0', 21.68), ('T1', 9.31)]
         assert session.call('inspect')['debits'] == []
         assert session.call('inspect')['jobs'] == []
     finally:
@@ -161,6 +184,52 @@ def test_context_cannot_bind_wrong_file_or_printer(tmp_path):
     assert preprint_address(URL.replace('127.0.0.1', 'example.com')) is None
     assert preprint_address(URL.replace('prepare_print', 'device')) is None
     assert preprint_address(URL + '&id=duplicate') is None
+
+
+@pytest.mark.parametrize('change', ['checksum', 'reslice_same_bytes', 'pending', 'removed',
+                                   'other_file', 'printer_removed', 'printer_url', 'root',
+                                   'permission', 'unreadable_dialog'])
+def test_closed_dialog_mapping_is_invalidated_outside_its_scope(tmp_path, change):
+    path = tmp_path / 'project' / 'Metadata' / '.41.0.gcode'
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'gcode')
+    entries = [dict(source=str(path.relative_to(tmp_path)), state='ready', completed_at_ns=100,
+                    sha256=sha256(b'gcode').hexdigest(), weights=[21.68, 21.44, 0, 0])]
+    printers = {'a': {'name': 'U1', 'configured_url': 'http://127.0.0.1:19811'}}
+    document = (URL, controls('4'))
+    def read(): return document
+    read.permission_required = False
+    reader = OrcaPreprint(read, lambda _: context(path, b'gcode'))
+    selected = reader.read(tmp_path, entries, printers)
+    assert selected.channels == {1: '0', 2: '3'}
+    document = None
+    assert reader.read(tmp_path, entries, printers).dialog_open is False
+    root = tmp_path
+    if change == 'checksum': entries[0]['sha256'] = 'b' * 64
+    elif change == 'reslice_same_bytes': entries[0]['completed_at_ns'] += 1
+    elif change in ('pending', 'removed'): entries[0]['state'] = change
+    elif change == 'other_file': entries.append(dict(entries[0], source='other/Metadata/.1.gcode', completed_at_ns=200))
+    elif change == 'printer_removed': printers.clear()
+    elif change == 'printer_url': printers['a']['configured_url'] = 'http://127.0.0.1:19812'
+    elif change == 'root': root = tmp_path / 'other'
+    elif change == 'permission': read.permission_required = True
+    elif change == 'unreadable_dialog':
+        document = (URL, controls(printer='Other'))
+        assert reader.read(root, entries, printers) is None
+        document = None
+    assert reader.read(root, entries, printers) is None
+    assert reader.saved_selection is None
+
+
+def test_cached_mapping_does_not_resurrect_accounted_slice():
+    from tracker_uid_forecast import enrich
+    from tracker_orca_preprint import PreprintSelection
+    from test_uid_forecast import entry, heads
+    e = entry([4, 0, 0, 0])
+    selection = PreprintSelection('a', e['source'], e['sha256'], {1: '0'}, dialog_open=False)
+    inventory = dict(printers={'a': dict(heads=heads())}, selected_printer='a',
+                     safety_margin_g=5, accounted={e['sha256']:101})
+    assert enrich(dict(entries=[e], latest=e['source']), inventory, selection)['printers']['a']['entries'] == []
 
 
 def test_ax_reader_only_activates_flutter_semantics():

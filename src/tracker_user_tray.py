@@ -27,7 +27,7 @@ def tray_model(snapshot):
                    else 'Расход текущей печати пока неизвестен' if entry.get('active_print_unknown')
                    else 'С учётом текущей печати' if entry.get('includes_active_print')
                    else 'По назначениям Orca' if entry.get('mapping_source') == 'orca'
-                   else 'Прогноз по цвету и типу')
+                   else 'По нарезке · исходные головки')
     if entry:
         if not materials:label='Нет данных о расходе материала'
         label+=' · '+('Стол '+str(entry['plate']) if entry.get('plate') else 'Стол не определён')+' · '+datetime.fromtimestamp(entry['completed_at_ns']/1e9).strftime('%d.%m %H:%M')
@@ -52,7 +52,7 @@ def tray_model(snapshot):
     if printer.get('orca_source'):
         event = next((e for e in snapshot['entries'] if e['source'] == snapshot.get('latest')), None)
     orca_event = None
-    if materials and entry.get('mapping_source') == 'orca':
+    if materials and entry.get('mapping_source') == 'orca' and printer.get('orca_dialog') is not None:
         key = (snapshot['selected_printer'], printer['orca_dialog'], entry['source'], entry['sha256'])
         orca_event = (key, tuple((material['number'], material['channel']) for material in materials))
     return dict(title=(printer.get('name') or 'Snapmaker U1')+' (4 головки)',status=status,

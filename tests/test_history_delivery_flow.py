@@ -31,8 +31,9 @@ def test_history_review_to_delivery_stays_in_one_dialog(tmp_path,remote,fault):
         with sync_playwright() as pw:
             browser=pw.chromium.launch();page=browser.new_page(viewport={'width':1202,'height':950});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(f'http://127.0.0.1:{server.server_port}/desktop');page.locator('#uid-history-dialog[open]').wait_for();page.locator('#uid-history-edit').click()
-            expect(page.locator('.uid-extra-amount')).to_have_value('12');expect(page.locator('#uid-review-note')).to_have_value('')
-            expect(page.locator('#uid-history-dialog')).to_contain_text('Отредактируйте при необходимости')
+            # An imported interrupted job has a plan, but no actual usage counter.
+            expect(page.locator('.uid-extra-amount')).to_have_value('');expect(page.locator('#uid-review-note')).to_have_value('')
+            expect(page.locator('#uid-history-dialog')).to_contain_text('Для остановленной печати полный план не подставляется')
             page.locator('.uid-extra-amount').fill('3.5');page.locator('#uid-review-ack').check();audit_dialog(page,'history-prefill');page.screenshot(path=str(out/'step-1.png'))
             assert value['writes']==[]
             page.locator('#uid-review-apply').click();expect(page.locator('#uid-history-send')).to_be_visible()

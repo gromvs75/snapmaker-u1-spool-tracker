@@ -27,6 +27,8 @@ def test_imported_forecast_and_library_fit_all_languages(tmp_path):
         b'; printer_model', b'; filament_colour = #FD8008FF;#000000\n; filament_type = PLA;PLA\n; printer_model'))
     (folder/'model_settings.config').write_text('<config><plate><metadata key="plater_id" value="2"/><metadata key="gcode_file" value="Metadata/.42.3.gcode"/></plate></config>')
     forecast=SliceForecast(s,tmp_path/'slices');forecast.poll();forecast.observer.settle=0;forecast.poll()
+    ready = forecast.snapshot()['entries'][0]
+    pid = s.call('forecast_inventory')['selected_printer']
     server=serve(s,s.fleet,forecast=forecast);thread=threading.Thread(target=server.serve_forever);thread.start()
     screens=Path('output/native-forecast-library');screens.mkdir(parents=True,exist_ok=True)
     try:
@@ -35,7 +37,14 @@ def test_imported_forecast_and_library_fit_all_languages(tmp_path):
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(f'http://127.0.0.1:{server.server_port}/desktop')
             page.wait_for_function("document.getElementById('forecast-status').textContent.includes('По прогнозу хватает с резервом')")
-            assert page.locator('.forecast-mapping').text_content() == 'Расчёт по цвету и типу'
+            assert page.locator('.forecast-mapping').text_content() == 'По нарезке · исходные головки'
+            assert page.locator('#desktop-forecast-materials > span').all_text_contents() == [
+                'Материал 1 · 15,08 гр. → T0', 'Материал 2 · 2,36 гр. → T1']
+            forecast.orca = SimpleNamespace(read=lambda *_: PreprintSelection(
+                pid, ready['source'], ready['sha256'], {1: '2', 2: '0'}))
+            forecast.poll()
+            page.wait_for_function("document.querySelector('.forecast-mapping').textContent==='По назначениям Orca'")
+            assert page.locator('.forecast-mapping').text_content() == 'По назначениям Orca'
             assert 'Стол 2' in page.locator('#forecast-single').inner_text()
             materials = page.locator('#desktop-forecast-materials > span')
             assert materials.all_text_contents() == ['Материал 1 · 15,08 гр. → T2', 'Материал 2 · 2,36 гр. → T0']

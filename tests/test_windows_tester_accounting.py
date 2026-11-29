@@ -13,7 +13,7 @@ from test_uid_accounting import snapshot
 from test_uid_motion_adapter import bench, evidence, history
 from test_manual_without_uid import stock
 from test_uid_collectors import Client
-from tracker_uid_collectors import ProfileHistory
+from tracker_uid_collectors import ProfileHistory, ProfileReadError
 from tracker_uid_motion_lifecycle import MotionLifecycle
 
 
@@ -99,14 +99,14 @@ def test_http_timeout_retains_verified_profile_for_retry(endpoint, monkeypatch):
         reader.terminal_sink = lambda *args: {'status':'applied'}
     def timeout(*args): raise socket.timeout('timed out')
     setattr(client, endpoint, timeout)
-    with pytest.raises(socket.timeout): reader()
+    with pytest.raises(ProfileReadError if endpoint=='inspect' else socket.timeout): reader()
     assert store._motion_slicer_profile is verified
     setattr(client, endpoint, original)
     assert reader() == [client.job]
 
 
 @pytest.mark.parametrize('plan_state', ['missing', 'quarantined'])
-def test_http_timeout_without_trusted_bound_plan_still_invalidates(bench, plan_state):
+def test_http_timeout_waits_for_plan_without_inventing_a_motion_gap(bench, plan_state):
     store, catalog, fleet, adapter = bench
     life = MotionLifecycle(adapter); e = evidence(store)
     started = life.start('a', filename='job.gcode', observed_at=1010.,
@@ -117,5 +117,5 @@ def test_http_timeout_without_trusted_bound_plan_still_invalidates(bench, plan_s
         catalog.db.execute('UPDATE uid_recovery_profiles SET quarantined=1')
         catalog.db.commit()
     life.history_timeout('a', 'timed out')
-    assert adapter.service.accounting.job(started['job_key'])['mapping_valid'] == 0
+    assert adapter.service.accounting.job(started['job_key'])['mapping_valid'] == 1
     assert not catalog.db.execute('SELECT * FROM uid_debits').fetchall()

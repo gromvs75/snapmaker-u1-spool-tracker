@@ -21,6 +21,10 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):raise ValueError('Moonraker redirect refused')
 
 
+class ProfileReadError(ValueError):
+    """A file scan failed; the independent motion stream has not disconnected."""
+
+
 class ReadOnlyMoonraker:
     def __init__(self,url):
         self.stop_event=None
@@ -44,7 +48,7 @@ class ReadOnlyMoonraker:
             if len(page['jobs'])<50 or start+50>=page.get('count',0):break
         return jobs
     def status(self):
-        return self.read('/printer/objects/query?print_stats&print_task_config&filament_feed%20left&filament_feed%20right&toolhead')['status']
+        return self.read('/printer/objects/query?print_stats&print_task_config&filament_feed%20left&filament_feed%20right&toolhead&webhooks')['status']
     def monitor_status(self):
         return self.read('/printer/objects/query?print_stats&toolhead&display_status&virtual_sdcard')['status']
     def inspect(self,filename):
@@ -54,7 +58,9 @@ class ReadOnlyMoonraker:
         before=self.read(path);size=before.get('size');modified=before.get('modified')
         if type(size) is not int or not 0<size<=512*1024*1024 or type(modified) not in (float,int) or not math.isfinite(modified):
             raise ValueError('Unverifiable G-code metadata')
-        digest=hashlib.sha256();received=0;deadline=time.monotonic()+8
+        # Real multi-material files take longer than eight seconds over the U1
+        # connection. Bound total work separately from the socket idle timeout.
+        digest=hashlib.sha256();received=0;deadline=time.monotonic()+300
         with tempfile.TemporaryFile() as file:
             with self.opener.open(Request(self.url+'/server/files/gcodes/'+quote(filename,safe='/'),method='GET'),timeout=2) as response:
                 while True:
@@ -96,7 +102,7 @@ class MotionSocket:
 
 
 class ProfileHistory:
-    def __init__(self,client,store,profile_sink=None,terminal_sink=None,observation_sink=None,status_sink=None,guard_sink=None,history_sink=None):
+    def __init__(self,client,store,profile_sink=None,terminal_sink=None,observation_sink=None,status_sink=None,guard_sink=None,history_sink=None,binding_sink=None):
         self.client = client
         self.store = store
         self.status_sink = status_sink
@@ -105,6 +111,7 @@ class ProfileHistory:
         self.observation_sink = observation_sink
         self.terminal_sink = terminal_sink
         self.history_sink = history_sink
+        self.binding_sink = binding_sink
         self.last_history = None
         self.key = None
         self.error = None
@@ -120,9 +127,19 @@ class ProfileHistory:
         replenished=validate_mapping(task['extruders_replenished'])
         if replenished!=[0,1,2,3]:raise ValueError('Automatic transition remains blocked')
         return mapping,replenished
+    def inspect(self, filename):
+        try:
+            return self.client.inspect(filename)
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            raise ProfileReadError(str(exc)) from exc
     def __call__(self):
         try:
             jobs=self.client.history()
+            # Publish identity before any file I/O. A failed/slow G-code fetch
+            # must not orphan an observed start or manufacture a second job.
+            if self.binding_sink:self.binding_sink(jobs)
             if self.history_sink:
                 from tracker_uid_recovery import TERMINAL
                 ended = [j for j in jobs if j.get('status') in TERMINAL]
@@ -139,6 +156,7 @@ class ProfileHistory:
                 # start between them. Re-read once and still demand a unique,
                 # unchanged identity; this does not forgive a transport gap.
                 jobs=self.client.history()
+                if self.binding_sink:self.binding_sink(jobs)
                 after=self.client.status()
                 if (after['print_stats'].get('state')!=stats.get('state')
                         or after['print_stats'].get('filename')!=stats.get('filename')
@@ -151,11 +169,12 @@ class ProfileHistory:
                 if type(key[1]) not in (int,float) or not math.isfinite(key[1]) or key[1]<=0:raise ValueError('Invalid history start')
                 old=getattr(self.store,'_motion_slicer_profile',None)
                 if key!=self.key or old is None:
-                    profile=self.client.inspect(job['filename'])
+                    profile=self.inspect(job['filename'])
                     after=self.client.status()
-                    latest=[j for j in self.client.history() if j.get('status')=='in_progress']
-                    if (after['print_stats'].get('filename')!=job['filename'] or after['print_stats'].get('state') not in ('printing','paused')
-                            or self.mapping(after)!=(mapping,replenished) or len(latest)!=1 or self.identity(latest[0])!=key):
+                    latest=sorted(self.client.history(),key=lambda j:j.get('start_time',0),reverse=True)
+                    if (after['print_stats'].get('filename')!=job['filename'] or after['print_stats'].get('state') not in ('printing','paused','complete','cancelled','error')
+                            or self.mapping(after)!=(mapping,replenished) or not latest or self.identity(latest[0])!=key
+                            or sum(self.identity(j)==key for j in latest)!=1):
                         raise ValueError('Print changed during G-code verification')
                     self.store._motion_slicer_profile=dict(profile,history_job_id=job['job_id'],filename=job['filename'],started_at=job['start_time'],mapping=mapping,replenished=replenished,auto_replenish=status['print_task_config'].get('auto_replenish_filament'),feed_start={k:v for k,v in status.items() if k.startswith('filament_feed ')})
                     self.key=key
@@ -167,6 +186,15 @@ class ProfileHistory:
                 if self.profile_sink:self.profile_sink(job,self.store._motion_slicer_profile)
                 if self.guard_sink:self.guard_sink(job,self.store._motion_slicer_profile)
                 if self.observation_sink:self.observation_sink(job,status)
+            elif stats.get('state')=='error' and self.observation_sink:
+                # Errors may be resumable. Refresh the observed identity/state
+                # without re-scanning G-code, starting a guard or authorizing a
+                # terminal debit. The owner requires a previously verified plan
+                # for this same job and a ready MCU before retaining a forecast.
+                latest=sorted(jobs,key=lambda j:j.get('start_time',0),reverse=True)
+                if (latest and latest[0].get('filename')==stats.get('filename')
+                        and sum(self.identity(j)==self.identity(latest[0]) for j in latest)==1):
+                    self.observation_sink(latest[0],status)
             elif not (self.key and stats.get('filename')==self.key[2] and stats.get('state') in ('complete','cancelled','error')):
                 self.store._motion_slicer_profile=None;self.key=None
             if self.terminal_sink and stats.get('state')=='complete':
@@ -176,7 +204,7 @@ class ProfileHistory:
                         and self.identity(latest[0]) not in self.terminal_done and time.monotonic()-self.terminal_checked>=5):
                     self.terminal_checked=time.monotonic()
                     # Refetch the file: a reused filename is not the saved plan.
-                    verified=self.client.inspect(latest[0]['filename'])
+                    verified=self.inspect(latest[0]['filename'])
                     after=self.client.status()
                     if (after.get('print_stats',{}).get('state')=='complete' and after['print_stats'].get('filename')==stats.get('filename') and after.get('print_task_config')==status.get('print_task_config') and all(after.get(k)==v for k,v in status.items() if k.startswith('filament_feed '))):
                         outcome=self.terminal_sink(latest[0],status,verified['file_sha256'])
@@ -184,9 +212,11 @@ class ProfileHistory:
             self.error=None
             return jobs
         except Exception as exc:
-            if not history_read_timeout(exc):
+            if not history_read_timeout(exc) and not isinstance(exc,ProfileReadError):
                 self.store._motion_slicer_profile=None
                 self.key=None
+            elif not hasattr(self.store,'_motion_slicer_profile'):
+                self.store._motion_slicer_profile=None
             self.error=str(exc)
             raise
 
@@ -196,6 +226,7 @@ def create_workers(owner,printer,directory):
     store=ModelInventoryStore(owner,printer['id'],directory/('motion-'+printer['id']),config)
     client=ReadOnlyMoonraker(printer['url']);history=ProfileHistory(client,store,lambda job,profile:owner.call('recovery_profile',printer['id'],job,profile),lambda job,status,digest:owner.call('recovery_terminal',printer['id'],job,status,digest),lambda job,status:owner.call('replacement_observe',printer['id'],job,status))
     history.history_sink=lambda jobs:owner.call('observe_history',printer['id'],jobs)
+    history.binding_sink=lambda jobs:owner.call('history',printer['id'],jobs)
     status_client=ReadOnlyMoonraker(printer['url'])
     worker=PrinterWorkers(owner,printer['id'],lambda proxy,pid:MotionStreamRecorder(store,proxy,pid),
                           lambda:MotionSocket(printer['url']),history,config,poll_interval=.5,reconnect_interval=.5,status_reader=status_client.monitor_status)

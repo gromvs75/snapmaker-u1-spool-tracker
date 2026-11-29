@@ -1,9 +1,24 @@
 # Documentation
 
+## Tracker 2.1.1 stable
+
+- [Release notes and verification limits](releases/2.1.1.md)
+- [English guide](guides/Tracker-2.1.1-Guide-EN.md) · [Русская инструкция](guides/Tracker-2.1.1-Guide-RU.md)
+- [Physical U1 results on beta.12](development/beta12-printer-validation-2026-11-29.md)
+- [Preparation and source provenance](development/stable-2.1.1-preparation-2026-11-29.md)
+
+[Download Mac arm64 and Windows x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.1.1). Error/resume is simulator-only; Windows with a physical U1 remains unverified.
+
 ## Tracker 2.1.1 beta
 
+- [Local beta.12: spool colors and observed usage in correction](releases/2.1.1-beta.12.md) · [Development handoff](development/history-form-beta12-2026-11-28.md)
+- [Local beta.11: one consumption source and print-end reminder](releases/2.1.1-beta.11.md) · [Development handoff](development/cancel-authority-beta11-2026-11-28.md)
+- [Local beta.10: forecast during recoverable errors](releases/2.1.1-beta.10.md)
+- [Local beta.8: long G-code transfers and history recovery](releases/2.1.1-beta.8.md) · [Development handoff](development/long-print-beta8-2026-11-27.md)
 - [English user guide](guides/Tracker-2.1-Beta-Guide-EN.md) · [Русская инструкция](guides/Tracker-2.1-Beta-Guide-RU.md)
 - [Release notes](releases/2.1.1-beta.1.md)
+- [Local beta.3: forecasts only from head assignments](development/forecast-heads-2026-11-27.md)
+- [Local beta.4: immediate original-head forecasts and Orca overrides](development/forecast-initial-heads-2026-11-27.md)
 
 ## Tracker 2.1.0rc3 — dashboard and RFID candidate
 
@@ -23,7 +38,7 @@
 - [Ответ тестировщику](releases/tester-reply-2.1.0rc2-ru.md)
 - [Общий ID катушки и две метки](guides/rfid-common-roll-id-ru.md)
 
-## Current: 1.3.2
+## Previous 1.3.2 documentation
 
 - [Spoolman integration (RU)](guides/spoolman-ru.md) · [English](guides/spoolman-en.md)
 - [1.3.2 release notes](releases/1.3.2.md)
@@ -95,3 +110,6 @@ The following are archived preparation texts for 1.2 beta; they are not instruct
 - [Регистрация новой RFID-метки и привязка катушки: GUI и два процессных стенда](development/tag-registration-gui-2026-11-13.md)
 
 - [Очередь регистрации RFID, сверка Spoolman и итоговые проверки 2.0](development/drawer-spoolman-unified-2026-11-13.md)
+
+- [Tracker 2.1.1-beta.10: прогноз при возобновляемой ошибке](releases/2.1.1-beta.10.md)
+- [Tracker 2.1.1-beta.9: цвет в списке катушек](releases/2.1.1-beta.9.md)

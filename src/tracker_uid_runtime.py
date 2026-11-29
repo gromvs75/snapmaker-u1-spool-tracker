@@ -71,6 +71,12 @@ class AccountingOwner:
             reconciliation = Reconciliation(lifecycle.recovery, service.accounting)
             from tracker_uid_history_review import HistoryReview
             history_review = HistoryReview(service.accounting)
+            # Repair only identity/reservation bookkeeping from persisted
+            # terminal facts. This never estimates or deducts any grams.
+            persisted = catalog.db.execute('SELECT * FROM uid_printer_history').fetchall()
+            for pid in {r['printer_id'] for r in persisted}:
+                lifecycle.history(pid,[dict(job_id=r['job_id'],start_time=r['started_at'],
+                    filename=r['filename'],status=r['status']) for r in persisted if r['printer_id']==pid],bind_only=True)
             from tracker_uid_tags import Tags
             tags = Tags(service.accounting)
             from tracker_rfid import RfidRegistry
@@ -99,6 +105,12 @@ class AccountingOwner:
                     elif operation == 'history_detail':
                         result = history_review.detail(*args, **kwargs)
                     elif operation == 'history_prepare':
+                        key=args[0] if args else kwargs['history_key']
+                        row=catalog.db.execute('SELECT * FROM uid_printer_history WHERE history_key=?',(key,)).fetchone()
+                        if row:
+                            rows=catalog.db.execute('SELECT * FROM uid_printer_history WHERE printer_id=?',(row['printer_id'],)).fetchall()
+                            lifecycle.history(row['printer_id'],[dict(job_id=r['job_id'],start_time=r['started_at'],
+                                filename=r['filename'],status=r['status']) for r in rows],bind_only=True)
                         result = history_review.prepare_history(*args, **kwargs)
                     elif operation == 'forecast_inventory':
                         result = library.forecast_inventory(fleet=fleet.snapshot())
@@ -118,6 +130,9 @@ class AccountingOwner:
                     elif operation == 'guard_check':result=guard.check(*args,fleet=self.fleet.snapshot(),**kwargs)
                     elif operation == 'guard_decision':result=guard.decision(*args,**kwargs)
                     elif operation == 'guard_result':result=guard.result(*args,**kwargs)
+                    elif operation == 'print_end_state':
+                        from tracker_print_end import observed_prints
+                        result=observed_prints(catalog.db)
                     elif operation == 'desktop_snapshot':
                         from tracker_desktop_model import current_print_forecast, snapshot as desktop_snapshot
                         result=desktop_snapshot(library,history_review,fleet.snapshot())
@@ -205,7 +220,7 @@ class AccountingOwner:
                                   'debits': [dict(r) for r in catalog.db.execute('SELECT * FROM uid_debits')],
                                   'reviews': [dict(r) for r in catalog.db.execute('SELECT * FROM uid_motion_review')]}
                     elif operation == 'refresh': result = service.refresh()
-                    elif operation in ('start', 'attach_active', 'history_timeout', 'terminal', 'history', 'disconnected', 'recovery_profile', 'recovery_preview', 'recovery_terminal', 'replacement_observe'):
+                    elif operation in ('start', 'attach_active', 'history_timeout', 'terminal', 'history', 'disconnected', 'recovery_profile', 'recovery_preview', 'recovery_terminal', 'replacement_observe', 'phase'):
                         result = getattr(lifecycle, operation)(*args, **kwargs)
                     else: raise ValueError('Unknown accounting operation')
                     if not future.cancelled(): future.set_result(result)
@@ -245,6 +260,7 @@ class QueuedLifecycle:
     def start(self, printer_id, **kwargs): return self.owner.call('start', printer_id, **kwargs)
     def attach_active(self, *args): return self.owner.call('attach_active', *args)
     def terminal(self, printer_id, evidence): return self.owner.call('terminal', printer_id, evidence)
+    def phase(self, *args): return self.owner.call('phase', *args)
     def disconnected(self, printer_id, reason='Motion disconnected'):
         return self.owner.call('disconnected', printer_id, reason)
 
@@ -318,7 +334,17 @@ class PrinterWorkers:
                 jobs = self.history_reader()
                 self.owner.call('history', self.printer_id, jobs)
             except Exception as exc:
-                self._gap(exc, history_timeout=history_read_timeout(exc))
+                from tracker_uid_collectors import ProfileReadError
+                if isinstance(exc, ProfileReadError):
+                    # Retrying a file scan does not invalidate spool continuity
+                    # observed by the separate socket worker.
+                    self.errors.put(str(exc))
+                    if str(exc)!=getattr(self,'_last_profile_error',None):
+                        import logging
+                        logging.getLogger('tracker20').warning('G-code acquisition printer=%s reason=%s',self.printer_id,str(exc))
+                        self._last_profile_error=str(exc)
+                else:
+                    self._gap(exc, history_timeout=history_read_timeout(exc))
             self.stop_event.wait(self.poll_interval)
 
     def _status(self):

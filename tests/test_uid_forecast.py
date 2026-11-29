@@ -1,4 +1,6 @@
 from pathlib import Path
+import pytest
+from tracker_orca_preprint import PreprintSelection
 from dev.observer_fixture import payload
 from tracker_uid_forecast import SliceForecast
 from tracker_uid_forecast import forecast_entry, enrich
@@ -50,63 +52,44 @@ def test_two_materials_cannot_claim_physical_heads():
     assert forecast_entry(dict(source='x', state='pending'))['rows'] == []
 
 
-def test_color_and_type_forecast_uses_physical_heads_and_checks_reserve():
+@pytest.mark.parametrize('slice_color,spool_color', [
+    ('#000000', '#000000'), ('#1267ab', '#999999'), ('#FFFFFF', '#121212'),
+    (None, None), ('#ff8811', None), (None, '#33ff66'),
+])
+def test_colors_never_change_initial_or_remapped_heads(slice_color, spool_color):
     h = heads()
-    for head, color, remaining, kind in zip(h, ('#151a1c','#ffffff','#ff7f26','#2b9c70'),
-                                           (430700,193800,833600,831900), ('PLA','PLA','PLA. +','PLA+')):
-        head['spool'].update(remaining_mg=remaining, details=dict(color=color, material=kind))
-    e = entry([15.08, 2.36, 0, 0], colors=['#FD8008','#000000'], filament_types=['PLA','PLA'])
-    preview = forecast_entry(e,h,5)
+    for head in h:
+        head['spool']['details'] = dict(material='PETG', color=spool_color)
+    e = entry([0, 9.31, 0, 0], colors=[None, slice_color], filament_types=['PLA', 'PETG'])
+    unassigned = forecast_entry(e, h, 5)
+    assert unassigned['status'] == 'ok' and not unassigned['requires_mapping']
+    assert unassigned['mapping_source'] == 'slice' and unassigned['mapping_assumed']
+    assert [(r['channel'], r['used']) for r in unassigned['rows']] == [('1', 9.31)]
+    assert unassigned['rows'][0]['after'] == pytest.approx(20.69)
+    assert 'choices' not in unassigned['materials'][0]
+    selection = PreprintSelection('u1', e['source'], e['sha256'], {2: '3'})
+    shown = forecast_entry(e, h, 5, selection=selection)
+    assert shown['mapping_source'] == 'orca'
+    assert [(r['channel'], r['used']) for r in shown['rows']] == [('3', 9.31)]
+    assert not shown['mapping_assumed']
+    assert shown['rows'][0]['after'] == pytest.approx(20.69)
+    assert shown['materials'][0]['color'] == slice_color
+
+
+def test_orca_head_mapping_checks_balance_and_reserve_without_color():
+    h = heads()
+    h[2]['spool']['remaining_mg'] = 833600
+    e = entry([15.08, 2.36, 0, 0])
+    selection = PreprintSelection('u1', e['source'], e['sha256'], {1: '2', 2: '0'})
+    preview = forecast_entry(e, h, 5, selection=selection)
     assert preview['status'] == 'ok' and not preview['requires_mapping']
-    assert [(r['channel'],r['used'],round(r['after'],2)) for r in preview['rows']] == [
-        ('2',15.08,818.52), ('0',2.36,428.34),
-    ]
-
+    assert [(r['channel'], r['used'], round(r['after'], 2)) for r in preview['rows']] == [
+        ('2', 15.08, 818.52), ('0', 2.36, 27.64)]
     h[2]['spool']['remaining_mg'] = 15000
-    preview = forecast_entry(e,h,5)
-    assert preview['status'] == 'shortage' and round(preview['rows'][0]['deficit'],2) == 5.08
-
-    # Two equally matching heads require a choice, even with a full spool.
-    h[1]['spool']['details']['color'] = '#ff7f26'
-    preview = forecast_entry(e,h,5)
-    assert preview['status'] == 'unknown' and preview['requires_mapping']
-    assert [choice['channel'] for choice in preview['materials'][0]['choices']] == ['1','2']
-    assert [r['channel'] for r in preview['rows']] == ['0']
-
-    h[1]['spool']['details']['material'] = 'ABS'
+    preview = forecast_entry(e, h, 5, selection=selection)
+    assert preview['status'] == 'shortage' and round(preview['rows'][0]['deficit'], 2) == 5.08
     h[2]['forecast_usable'] = False
-    preview = forecast_entry(e,h,5)
-    assert preview['status'] == 'unknown' and not preview['requires_mapping']
-    assert preview['rows'][0]['remaining'] is None
-
-
-def test_visual_green_matches_unique_compatible_spool_with_exact_color_priority():
-    assigned = heads()
-    for head, color, kind in zip(assigned, ('#151a1c', '#ffffff', '#ff7f26', '#2b9c70'),
-                                 ('PLA', 'PLA', 'PLA. +', 'PLA+')):
-        head['spool']['details'] = dict(color=color, material=kind)
-    assigned[3]['spool']['remaining_mg'] = 817590
-    sliced = entry([0, 0, 0, 23.30], colors=['#161616', '#FFFFFF', '#FF8800', '#2FAD24'],
-                   filament_types=['PLA'] * 4)
-
-    preview = forecast_entry(sliced, assigned, 5)
-    assert not preview['requires_mapping']
-    assert [(row['channel'], row['used'], round(row['after'], 2)) for row in preview['rows']] == [
-        ('3', 23.30, 794.29),
-    ]
-
-    assigned[2]['spool']['details']['color'] = '#41af25'
-    ambiguous = forecast_entry(sliced, assigned, 5)
-    assert ambiguous['requires_mapping'] and not ambiguous['rows']
-    assert [choice['channel'] for choice in ambiguous['materials'][0]['choices']] == ['2', '3']
-
-    assigned[2]['spool']['details'] = dict(color='#2fad24', material='PLA')
-    assert forecast_entry(sliced, assigned, 5)['rows'][0]['channel'] == '2'
-    assigned[2]['spool']['details']['material'] = 'PETG'
-    assert forecast_entry(sliced, assigned, 5)['rows'][0]['channel'] == '3'
-
-    sliced['colors'][3] = None
-    assert forecast_entry(sliced, assigned, 5)['requires_mapping']
+    assert forecast_entry(e, h, 5, selection=selection)['rows'][0]['remaining'] is None
 
 
 def test_forecast_printer_isolation_and_accounted_file_exclusion():
@@ -117,8 +100,11 @@ def test_forecast_printer_isolation_and_accounted_file_exclusion():
     a_material = f['printers']['a']['entries'][0]['materials'][0]
     b_material = f['printers']['b']['entries'][0]['materials'][0]
     assert a_material['grams'] == b_material['grams'] == 25
-    assert all(choice['deficit'] == 0 for choice in a_material['choices'])
-    assert all(choice['deficit'] == 1 for choice in b_material['choices'])
+    assert 'choices' not in a_material and 'choices' not in b_material
+    mapped = enrich(snap, inv, PreprintSelection('b', e['source'], e['sha256'], {1: '0'}))
+    assert mapped['printers']['a']['entries'][0]['mapping_source'] == 'slice'
+    assert mapped['printers']['a']['entries'][0]['rows'][0]['remaining'] == 30
+    assert mapped['printers']['b']['entries'][0]['rows'][0]['deficit'] == 1
     assert f['printers']['a']['heads'][0]['spool']['remaining_mg'] == 30000
     assert f['printers']['b']['heads'][0]['spool']['remaining_mg'] == 29000
     assert f['selected_printer']=='b'

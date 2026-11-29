@@ -16,9 +16,44 @@ def test_user_data_separate_and_override(tmp_path, monkeypatch):
     assert data_directory().name == 'Snapmaker Tracker 2.1'
     monkeypatch.setenv('TRACKER20_DATA_DIR', str(tmp_path))
     assert data_directory() == tmp_path
-    assert build_info()['version'] == '2.1.1-beta.1'
+    assert build_info()['version'] == '2.1.1'
     assert main(['--data','ignored-lab-directory']) == 2
     assert not (tmp_path/'tracker.sqlite').exists()
+
+
+def test_headless_bench_cannot_use_installed_profile(monkeypatch):
+    monkeypatch.setenv('TRACKER_BENCH_HEADLESS','1')
+    monkeypatch.delenv('TRACKER20_DATA_DIR',raising=False)
+    assert main([])==2
+
+
+def test_headless_bench_serves_without_creating_native_shell(tmp_path):
+    import os,subprocess,sys,time
+    from pathlib import Path
+    source=str(Path(__file__).resolve().parents[1]/'src')
+    code=f'''import sys
+sys.path.insert(0,{source!r})
+import tracker_uid_window
+def forbidden(*args,**kwargs):
+    raise AssertionError("Headless bench attempted to create a native window")
+tracker_uid_window.UidWindow=forbidden
+from tracker_app import main
+raise SystemExit(main([]))
+'''
+    process=subprocess.Popen([sys.executable,'-c',code],env=dict(os.environ,
+        TRACKER_BENCH_HEADLESS='1',TRACKER20_DATA_DIR=str(tmp_path/'isolated')),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:
+        descriptor=tmp_path/'isolated'/'instance.json';deadline=time.monotonic()+15
+        while not descriptor.exists() and process.poll() is None and time.monotonic()<deadline:time.sleep(.05)
+        assert descriptor.exists()
+        data=json.loads(descriptor.read_text())
+        request=Request(f'http://127.0.0.1:{data["port"]}/api/state',headers={'X-Tracker-Token':data['token']})
+        with urlopen(request,timeout=5) as response:assert 'spools' in json.load(response)
+        process.terminate();stdout,stderr=process.communicate(timeout=15)
+        assert process.returncode==0,stderr.decode()
+        assert not descriptor.exists()
+    finally:
+        if process.poll() is None:process.kill();process.wait()
 
 
 @pytest.mark.parametrize('allowed', [None, ['http://127.0.0.1:19871']])

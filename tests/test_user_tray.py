@@ -1,4 +1,5 @@
 from dev.observer_fixture import payload
+from tracker_orca_preprint import PreprintSelection
 from slice_observer import SliceObserver
 from tracker_user_tray import tray_model,create_tray_icon,create_toolhead_menu_icon,create_material_menu_icon
 from tracker_uid_forecast import enrich
@@ -14,18 +15,20 @@ def test_tray_uses_latest_plate_and_selected_printer_balances():
     model = tray_model(snapshot)
     assert '17,44 г' in model['forecast'] and 'Стол 2' in model['forecast']
     assert model['materials'][0]['color'] == '#FD8008' and model['materials'][0]['grams'] == 15.08
-    assert model['status'] == 'unknown' and all('после' not in head['title'] for head in model['heads'])
+    assert model['status'] == 'ok' and model['mapping'] == 'По нарезке · исходные головки'
+    assert 'После ≈ 14,92 г' in model['heads'][0]['title']
+    assert 'После ≈ 27,64 г' in model['heads'][1]['title']
     assert '30,0 г' in model['heads'][0]['title'] and model['title'] == 'Мастерская B (4 головки)'
 
 
-def test_tray_shows_deficit_on_color_matched_head():
+def test_tray_shows_deficit_on_selected_head():
     e = entry([15.08, 2.36], plate=1, colors=['#FD8008','#000000'], filament_types=['PLA','PLA'])
     h = heads(430700)
     h[0]['spool']['details'] = dict(color='#151a1c', material='PLA')
     h[2]['spool'].update(remaining_mg=15000, details=dict(color='#ff7f26', material='PLA +'))
     snapshot = enrich(dict(entries=[e], latest=e['source']), dict(
         printers={'u1': dict(heads=h)}, selected_printer='u1', safety_margin_g=5, accounted={},
-    ))
+    ), PreprintSelection('u1', e['source'], e['sha256'], {1: '2', 2: '0'}))
     model = tray_model(snapshot)
     assert model['status'] == 'shortage'
     assert 'После ≈ 428,34 г' in model['heads'][0]['title']
@@ -51,7 +54,7 @@ def test_white_rgba_slice_shows_forecast_on_t1_before_print(tmp_path):
         printers={'u1': dict(heads=h)}, selected_printer='u1', safety_margin_g=5, accounted={},
     )))
     assert model['status'] == 'ok'
-    assert 'Orca' not in model['mapping']
+    assert model['mapping'] == 'По нарезке · исходные головки'
     assert [(m['number'], m['color'], m['channel']) for m in model['materials']] == [(2, '#FFFFFF', '1')]
     assert 'Нужно 4,27 г · После ≈ 189,53 г' in model['heads'][1]['title']
     assert all(head['status'] is None for i, head in enumerate(model['heads']) if i != 1)

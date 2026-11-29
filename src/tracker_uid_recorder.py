@@ -4,6 +4,7 @@ Amounts are estimates; untagged spool identity follows the user's assignment.
 Klipper provides no sequence numbers, so matching the aggregate counter is a
 consistency check, not proof of measured physical consumption or spool identity.
 """
+import copy
 import json
 import logging
 import math
@@ -13,6 +14,7 @@ import threading
 import time
 import uuid
 from motion_analysis import HeadMotionSummary, MotionDataError
+from cancel_motion import CancellationMotionWindow
 from motion_allocation import provisional_allocation
 from feed_evidence import FeedEvidence
 from tag_evidence import TagEvidence
@@ -90,10 +92,9 @@ class MotionStreamRecorder:
         capture_id = None
         completion_time = None
         terminal = None
-        cancel_heads = None
-        cancel_comparison = None
-        cancel_total_mm = None
-        cancel_search_open = False
+        submitted_evidence = None
+        cancel_window = CancellationMotionWindow()
+        terminal_activity = None
         start_ready = False
         previous_attempt = 0
         previous_profile = getattr(self.store, '_motion_slicer_profile', None)
@@ -103,6 +104,14 @@ class MotionStreamRecorder:
         mapping_changed = False
         observed_mappings = []
         error_job_start = None
+        def observe_phase(state, stats):
+            if self.lifecycle is None or not capture_id or not hasattr(self.lifecycle,'phase'): return
+            channels=feed.report()['channels']
+            self.lifecycle.phase(self.printer_id,capture_epoch,capture_id,dict(
+                print_stats=dict(stats,state=state,filename=stats.get('filename',filename),filament_used=printer_total_mm),
+                print_task_config=dict(task_config),
+                **{name:{'extruder'+str(i):channels[i] or {} for i in indices}
+                   for name,indices in [('filament_feed left',(0,1)),('filament_feed right',(2,3))]}))
         def observe_mapping(status):
             nonlocal mapping_changed
             update = status.get('print_task_config') if isinstance(status, dict) else None
@@ -127,7 +136,10 @@ class MotionStreamRecorder:
                                 ('history_job_id', 'started_at', 'file_sha256', 'mapping'))):
                     return profile
                 return None
-            if (not isinstance(profile, dict) or profile is start_profile_baseline or profile.get('filename') != filename
+            same_previous_job = (isinstance(profile, dict) and isinstance(start_profile_baseline, dict)
+                                 and all(profile.get(k)==start_profile_baseline.get(k)
+                                         for k in ('filename','history_job_id','started_at')))
+            if (not isinstance(profile, dict) or same_previous_job or profile.get('filename') != filename
                     or started_mid_print or observed_start is None
                     or isinstance(profile.get('started_at'), bool)
                     or not isinstance(profile.get('started_at'), (int, float))
@@ -159,22 +171,37 @@ class MotionStreamRecorder:
                         mappings=tuple(observed_mappings))
 
         def try_commit():
+            nonlocal submitted_evidence, previous_profile
+            if submitted_evidence is not None:
+                result = self.lifecycle.terminal(self.printer_id, submitted_evidence)
+                if result['status']=='review':
+                    raise ValueError(result['reason'])
+                return result['status'] in ('applied','duplicate')
             profile = terminal['profile']
             if profile is None and print_state == terminal['state'] and filename == terminal['filename']:
                 profile = current_profile()
             if not start_ready or not summary.valid or profile is None:
                 raise ValueError('Start, stream or verified profile unavailable')
+            previous_profile = profile
             if terminal['mapping_changed']:
                 self.lifecycle.disconnected(self.printer_id, 'Automatic transition requires research; debit blocked')
                 raise ValueError('Automatic transition requires research; debit blocked')
             if self.lifecycle is not None:
                 cancelled = terminal['state'] == 'cancelled'
+                cancel_heads = None
                 try:
-                    comparison = cancel_comparison if cancelled else summary.compare_printer_total(terminal['printer_total_mm'])
+                    if cancelled:
+                        cancel_heads, comparison = cancel_window.select(summary, terminal['printer_total_mm'], time.monotonic())
+                    else:
+                        comparison = summary.compare_printer_total(terminal['printer_total_mm'])
                 except MotionDataError:
                     # Preserve observed feeder/placement continuity when the
                     # printer has no usable aggregate motion counter.
                     comparison = {'matches': False, 'printer_total_mm': None}
+                if cancelled and comparison.get('matches') is not True and time.monotonic() - completion_time < 30:
+                    # Do not persist immutable terminal evidence before delayed
+                    # motion/status packets have had a chance to settle.
+                    raise ValueError('Motion differs from printer total')
                 evidence = {'complete': attachment_profile is None, 'observed_from_attachment': attachment_profile is not None,
                             'continuous': True,
                             'counter_reset': terminal['counter_reset'],
@@ -182,11 +209,14 @@ class MotionStreamRecorder:
                             'mapping_consistent': ((initial_mapping is None or initial_mapping == profile['mapping'])
                                                    and all(m == profile['mapping'] for m in terminal['mappings'])),
                             'feed': terminal['feed'], 'tags': terminal['tags'],
-                            'heads': cancel_heads if cancelled else summary.result(),
+                            'heads': (cancel_heads or summary.result()) if cancelled else summary.result(),
                             'profile': profile, 'start': spool_snapshot, 'epoch': capture_epoch,
                             'capture_id': capture_id,
                             'terminal_state': 'cancelled' if cancelled else 'completed'}
-                result = self.lifecycle.terminal(self.printer_id, evidence)
+                # Once submitted, retry this same terminal record. Later idle
+                # packets must not replace it or obscure the first review cause.
+                submitted_evidence = copy.deepcopy(evidence)
+                result = self.lifecycle.terminal(self.printer_id, submitted_evidence)
                 if result['status'] == 'review':
                     raise ValueError(result['reason'])
                 return result['status'] in ('applied', 'duplicate')
@@ -208,9 +238,14 @@ class MotionStreamRecorder:
                         spool_snapshot = placement
                         start_ready = True
                         self._write('attached_active_job', filename=filename, history_job_id=profile['history_job_id'])
-            if completion_time is not None and now - completion_time >= 4 and now - previous_attempt >= 2:
+            if (completion_time is not None and now - completion_time >= 4 and now - previous_attempt >= 2
+                    and (terminal['state'] != 'cancelled' or now - terminal_activity >= 4 or now - completion_time >= 30)):
                 previous_attempt = now
-                if now - completion_time > 35:
+                if terminal['state'] == 'cancelled' and now - terminal_activity < 4:
+                    self.lifecycle.disconnected(self.printer_id, 'Cancellation motion did not settle')
+                    self._write('auto_accounting_review', reason='Cancellation motion did not settle')
+                    completion_time = None
+                elif now - completion_time > 35:
                     self._write('auto_accounting_review', reason='Complete verified evidence unavailable')
                     completion_time = None
                 else:
@@ -277,7 +312,7 @@ class MotionStreamRecorder:
                         # before the same-job fast path below returns.
                         if 'filament_used' in stats:
                             value=stats['filament_used']
-                            if (print_state in ('printing','paused','error')
+                            if (print_state in ('paused','error') and state == 'printing'
                                     and type(value) in (int,float) and math.isfinite(value) and value>=0
                                     and type(printer_total_mm) in (int,float) and math.isfinite(printer_total_mm)
                                     and value < printer_total_mm-.1):
@@ -294,6 +329,7 @@ class MotionStreamRecorder:
                                                 and profile_before_resume.get('started_at') == error_job_start
                                                 and (not stats.get('filename') or stats['filename'] == filename))
                             if same_resumed_job:
+                                observe_phase(state,stats)
                                 print_state = state
                                 continue
                             if print_state == 'error':
@@ -335,10 +371,9 @@ class MotionStreamRecorder:
                                     start=spool_snapshot, channels=self.channels if self.channels is not None else [str(i) for i in range(4) if spool_snapshot['slots'].get(str(i+1))])
                             completion_time = None
                             terminal = None
-                            cancel_heads = None
-                            cancel_comparison = None
-                            cancel_total_mm = None
-                            cancel_search_open = False
+                            submitted_evidence = None
+                            cancel_window = CancellationMotionWindow()
+                            terminal_activity = None
                             error_job_start = None
                         if 'filament_used' in stats:
                             printer_total_mm = stats['filament_used']
@@ -346,7 +381,9 @@ class MotionStreamRecorder:
                             filename = stats['filename'] if isinstance(stats['filename'], str) else ''
                         if (completion_time is not None and state == terminal['state']
                                 and filename == terminal['filename'] and 'filament_used' in stats
-                                and state == 'complete'):
+                                and state in ('complete', 'cancelled')):
+                            if terminal['printer_total_mm'] != printer_total_mm:
+                                terminal_activity = now
                             terminal['printer_total_mm'] = printer_total_mm
                         if state == 'complete' and print_state in ('printing', 'paused') and summary.valid:
                             # Idle updates can clear the job, counter and verified
@@ -368,38 +405,21 @@ class MotionStreamRecorder:
                                                and isinstance(profile_at_cancel, dict)
                                                and profile_at_cancel.get('started_at') == error_job_start)
                             if (print_state in ('printing', 'paused') or same_failed_job) and summary.valid:
-                                cancel_heads = summary.result()
-                                cancel_total_mm = printer_total_mm
-                                try:
-                                    cancel_comparison = summary.compare_printer_total(printer_total_mm)
-                                except MotionDataError:
-                                    cancel_comparison = None
-                                cancel_search_open = cancel_comparison is not None
                                 terminal = terminal_snapshot(state)
                                 completion_time = now
+                                terminal_activity = now
+                                if profile_at_cancel is not None:
+                                    previous_profile = profile_at_cancel
                             error_job_start = None
                         print_state = state
+                        observe_phase(state,stats)
                 elif method.startswith('notify_tracker_head_') and summary.valid:
                     try:
                         head = int(method[-1])
                         rows = params.get('data') if isinstance(params, dict) else None
-                        if completion_time is not None and terminal['state'] == 'cancelled' and cancel_search_open and isinstance(rows, list):
-                            # A batch may contain both queued print moves and
-                            # the later cancellation retract. Search only the
-                            # forward prefix against the frozen U1 counter.
-                            for row in rows:
-                                before = summary.heads[head]['net_mm']
-                                summary.add(head, [row])
-                                delta = summary.heads[head]['net_mm'] - before
-                                if delta < -1e-7:
-                                    cancel_search_open = False
-                                if cancel_search_open:
-                                    candidate = summary.compare_printer_total(cancel_total_mm)
-                                    if abs(candidate['difference_mm']) < abs(cancel_comparison['difference_mm']):
-                                        cancel_comparison = candidate
-                                        cancel_heads = summary.result()
-                        else:
-                            summary.add(head, rows)
+                        cancel_window.add(summary, head, rows, now)
+                        if completion_time is not None and terminal['state'] == 'cancelled' and rows:
+                            terminal_activity = now
                         if now - last_summary >= 30:
                             write_summary('Diagnostic estimate only; no debit')
                             last_summary = now

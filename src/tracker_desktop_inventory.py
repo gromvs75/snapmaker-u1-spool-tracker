@@ -99,6 +99,12 @@ class DesktopInventory:
                     raise AccountingConflict('Назначение RFID изменяется только по наблюдённой метке.')
             if target!=(current['spool_id'] if current else '') or (current and not current['confirmed']):changed.append((ch,current,target))
         if changed:
+            if self.db.execute("SELECT 1 FROM uid_jobs WHERE state='active' AND printer_id=?",(pid,)).fetchone():
+                if len(changed)!=1 or not changed[0][1] or not changed[0][2]:
+                    raise AccountingConflict('На паузе замените одну закончившуюся катушку.')
+                ch,current,target=changed[0]
+                result=self.accounting._assign_manual(pid,ch,target,fleet,current['version'])
+                return dict(result,printer_id=pid,changed=1)
             if not manual_edit_available(fleet.get(pid,{})):raise AccountingConflict('Нет связи с принтером или печать не завершена. Назначение не подтверждено.')
             if self.db.execute("SELECT 1 FROM uid_jobs WHERE state='active' AND printer_id=?",(pid,)).fetchone():
                 raise AccountingConflict('Сначала завершите или разрешите активное задание.')

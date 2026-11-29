@@ -32,7 +32,7 @@
  }
  new MutationObserver(catalog).observe(el('sm-visual-list'),{childList:true});
  function language(){
-  identity.textContent='Tracker '+DESKTOP_VERSION+' · '+t('кандидат','candidate','Kandidat','кандидат','candidato');
+  identity.textContent='Tracker '+DESKTOP_VERSION;
   spoolman.textContent=t('Spoolman · передача расхода','Spoolman · usage delivery','Spoolman · Verbrauchsübertragung','Spoolman · передача витрат','Spoolman · envío de consumo');
   // Keep the full product/module information available without a tall header.
   const subtitle=el('t-subtitle');subtitle.title=subtitle.textContent;

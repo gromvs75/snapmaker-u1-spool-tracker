@@ -49,9 +49,16 @@ raise SystemExit(main([]))
         data=json.loads(descriptor.read_text())
         request=Request(f'http://127.0.0.1:{data["port"]}/api/state',headers={'X-Tracker-Token':data['token']})
         with urlopen(request,timeout=5) as response:assert 'spools' in json.load(response)
+        assert process.poll() is None
         process.terminate();stdout,stderr=process.communicate(timeout=15)
-        assert process.returncode==0,stderr.decode()
-        assert not descriptor.exists()
+        if sys.platform == 'win32':
+            # Popen.terminate uses TerminateProcess(..., 1), not SIGTERM.
+            # It cannot run Python's shutdown handler. Native tray Exit is
+            # checked separately against the packaged Windows application.
+            assert process.returncode == 1, stderr.decode()
+        else:
+            assert process.returncode==0,stderr.decode()
+            assert not descriptor.exists()
     finally:
         if process.poll() is None:process.kill();process.wait()
 

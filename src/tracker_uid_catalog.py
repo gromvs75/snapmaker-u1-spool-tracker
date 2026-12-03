@@ -185,6 +185,9 @@ class UidCatalog:
                             'recognized' if spool else 'needs_registration')
             row['spool'] = spool
             row['usable'] = row['state'] == 'recognized'
+        if getattr(self, 'rfid_feeding_enabled', False):
+            from tracker_uid_feeding import reconcile
+            rows = reconcile(self, fleet, rows)
         return rows + self._manual_locations(fleet, rows)
 
     def archived(self, spool_id):

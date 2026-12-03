@@ -8,7 +8,7 @@ import signal
 import sys
 import threading
 
-VERSION = '2.1.1'
+VERSION = '2.1.2-rfid-preview.2'
 
 
 def data_directory():
@@ -21,7 +21,7 @@ def data_directory():
         base = Path(os.environ.get('LOCALAPPDATA', str(Path.home() / 'AppData' / 'Local')))
     else:
         base = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local' / 'share')))
-    return base / 'Snapmaker Tracker 2.1'
+    return base / 'Snapmaker Tracker RFID Preview'
 
 
 def build_info():
@@ -49,7 +49,7 @@ def main(argv=None):
     from tracker_uid_window import UidWindow
     directory = data_directory()
     try:
-        session = Session(directory, worker_factory=create_workers)
+        session = Session(directory, worker_factory=create_workers, rfid_auto_sync=True)
     except CatalogBusyError:
         # Expected rejection must not open a PyInstaller exception dialog.
         try:
@@ -123,7 +123,9 @@ def main(argv=None):
                 MachSignals.signal(signum,lambda number: stop(number,None))
             else:
                 signal.signal(signum,stop)
-        if headless:shutdown.wait()
+        if headless:
+            while not shutdown.wait(.1):
+                if (directory/'bench-stop').is_file():break
         else:shell.run()
     except BaseException:
         logger.exception('Application failed')

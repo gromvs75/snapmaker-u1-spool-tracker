@@ -1,19 +1,43 @@
-# Snapmaker U1 Spool Tracker
+# Tracker RFID Preview — isolated development build
 
-Track filament balances on T0–T3, preview G-code usage and record consumption after a print. Manual spool assignments work with stock U1 firmware. Spoolman is optional.
+Version `2.1.2-rfid-preview.2`, based on verified Tracker 2.1.1 sources. This is
+not a released replacement for 2.1.1. It uses its own empty profile named
+`Snapmaker Tracker RFID Preview`. It does not install an RFID module on U1.
 
-**2.1.1 stable is based on beta.12.** [Download macOS Apple Silicon or Windows x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.1.1). [Release notes and limitations](docs/releases/2.1.1.md) · [English setup](docs/guides/Tracker-2.1.1-Guide-EN.md) · [Русская инструкция](docs/guides/Tracker-2.1.1-Guide-RU.md).
+Complete new tags enter the library automatically; feeder evidence assigns
+their existing card to a head. Known balances survive repeated reads. Blank tags
+still need material and mass. Color is descriptive; identity is the UID.
 
-- Per-head forecasts, including jobs started from the printer or Snapmaker Space. Keep Tracker connected and the computer awake throughout the print.
-- Tracked usage, automatic accounting when evidence is complete, and one history entry per job.
-- History opens after completion or cancellation. Review separates the full plan, tracked usage and amounts already deducted.
-- Visual color markers distinguish untagged spools with matching names; colors never identify or select spools automatically.
-- Local inventory, backup and optional Spoolman usage delivery.
+The preview accepts a portable stable-version backup. Export a backup from the
+stable app and quit it before testing with the same printer. Import a COPY into
+the preview; never point the preview at the stable application's data directory.
+Restored head assignments require fresh observations. The preview's backups are
+not promised to import into 2.1.1; retain the original stable backup for rollback.
 
-On a physical U1, beta.12 was checked for normal completion, an already sliced Orca-file forecast, and cancellation with one automatic deduction, the window opening and one history entry. **Error followed by resume is simulator-tested only. Windows on a physical U1 remains unverified; native-window and simulator coverage is recorded in the release verification report.** RFID is experimental; new third-party NFC tags await separate physical testing.
+No printer connection starts automatically. Do not install an old RFID package
+to try this preview: the GUI companion was withdrawn after a startup failure.
+The currently restored stock U1 has no active Tracker RFID module.
 
-Existing beta.12 data is retained in the same 2.1 profile. Quit the installed Tracker before running another version. The stable app is `Snapmaker-Tracker.app`; update any optional Orca post-processing path. [Published release history](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases) includes the desktop packages and verification reports.
+## Native build from this staged source directory
 
-[Documentation index](docs/README.md) · [Source/build notes](docs/development/stable-2.1.1-preparation-2026-11-29.md) · [Report a problem](https://github.com/gromvs75/snapmaker-u1-spool-tracker/issues).
+Use Python 3.11 in a virtual environment on the target operating system:
 
-Source: `src/`. Tests: `tests/`. Simulators: `dev/`. Guides and release notes: `docs/`. Native build specs: `packaging/`. Build and packaging helpers: `scripts/`. [MIT license](LICENSE).
+```text
+python -m pip install -r requirements-build.txt
+python -B verify_staged.py
+python -m PyInstaller --clean --noconfirm packaging/TrackerRfidPreview.spec
+```
+
+Mac output: `dist/Snapmaker-Tracker-RFID-Preview.app`.
+Windows output: the WHOLE `dist/Snapmaker-Tracker-RFID-Preview` directory,
+including `_internal`; do not distribute its EXE alone. WebView2 is required.
+Windows GUI and physical U1 use of this packaged preview are unverified.
+
+## Русский
+
+Это отдельная тестовая сборка, а не обновление установленной 2.1.1. Она использует
+свою пустую папку данных. Для теста можно импортировать копию резервного архива
+из стабильного Tracker; исходную копию сохранить для возврата к 2.1.1. Новые
+резервные копии preview не предназначены для обратного импорта в 2.1.1.
+Программа не устанавливает модуль на принтер. Старый GUI-кандидат не использовать.
+Windows GUI и работа этой упакованной сборки с физическим U1 ещё не проверены.

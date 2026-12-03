@@ -74,6 +74,7 @@ def integration_html(token,version):
     extension+='\n'+Path(__file__).with_name('spool_picker.js').read_text(encoding='utf-8')
     extension+='\n'+Path(__file__).with_name('dashboard.js').read_text(encoding='utf-8')
     extension+='\n'+Path(__file__).with_name('data_sources.js').read_text(encoding='utf-8')
+    extension+='\n'+Path(__file__).with_name('discovery.js').read_text(encoding='utf-8')
     style='\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8') for name in ('graphite.css','dashboard.css','spool_picker.css'))
     html=html.replace('</body>','<script>'+extension+'</script><style>'+style+'</style></body>')
     return html.replace('· 1.3.3','· '+version)

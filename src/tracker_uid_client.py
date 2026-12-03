@@ -94,6 +94,7 @@ class UidClient:
         self._successful_responses = 0
         self._printer_received = 0.
         self._print_state = None
+        self._feeders = {}
 
     def start(self):
         import websocket  # Fail visibly at startup if the optional dependency is missing.
@@ -124,6 +125,7 @@ class UidClient:
             self._received = 0.
             self._printer_received = 0.
             self._print_state = None
+            self._feeders = {}
 
     def _accept_printer(self, status):
         state = status.get('print_stats', {}).get('state')
@@ -135,6 +137,8 @@ class UidClient:
                 self._generation += 1  # A sleep/heartbeat gap fences prior confirmations.
             self._printer_received = time.monotonic()
             self._print_state = state
+            from tracker_uid_feeding import parse_feeders
+            self._feeders = parse_feeders(status)
             self._successful_responses += 1
 
     def _accept(self, raw):
@@ -171,6 +175,7 @@ class UidClient:
                         state=state, channels=channels, epoch=raw['epoch'] if raw else None,
                         printer_connected=printer_connected, print_state=self._print_state if printer_connected else None,
                         client_session=self.session_id, generation=self._generation, connections=self._connections,
+                        feeders=copy.deepcopy(self._feeders) if printer_connected else {},
                         push_notifications=self._pushes)
 
     def _session(self, ws):
@@ -201,6 +206,9 @@ class UidClient:
         has_uid = 'tracker_uid' in objects
         query = {'print_stats': None, 'webhooks': None}
         if has_uid: query['tracker_uid'] = None
+        for name in objects:
+            if name.startswith('filament_feed ') or name.startswith('filament_motion_sensor e'):
+                query[name] = None
 
         def accept(result):
             status = result['status']

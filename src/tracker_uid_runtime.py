@@ -83,6 +83,8 @@ class AccountingOwner:
             rfid = RfidRegistry(library, delivery)
             from tracker_uid_guard import Guard
             guard=Guard(library)
+            from tracker_uid_discovery import Discovery
+            discovery=Discovery(library, enabled=bool(getattr(self.fleet,'rfid_auto_sync',False)))
             self.ready.set_result(threading.get_ident())
             while True:
                 item = self.queue.get()
@@ -95,7 +97,12 @@ class AccountingOwner:
                 operation, (args, kwargs), snapshot, future = item
                 try:
                     fleet.value = snapshot
-                    if operation in ('rfid_prepare','rfid_claim','rfid_commit','rfid_approve_usage','rfid_pair','rfid_recheck','rfid_candidates','rfid_approve','rfid_pair_review'):
+                    if operation in ('desktop_snapshot','refresh','discovery_snapshot'):
+                        fleet.value = self.fleet.snapshot()
+                        discovery.refresh(fleet.snapshot())
+                    if operation == 'discovery_snapshot':result=discovery.snapshot(fleet.snapshot())
+                    elif operation == 'discovery_complete':result=discovery.complete(*args,fleet=self.fleet.snapshot(),**kwargs)
+                    elif operation in ('rfid_prepare','rfid_claim','rfid_commit','rfid_approve_usage','rfid_pair','rfid_recheck','rfid_candidates','rfid_approve','rfid_pair_review'):
                         result=getattr(rfid,operation.removeprefix('rfid_'))(*args,fleet=self.fleet.snapshot(),**kwargs)
                     elif operation in ('tag_preview','tag_register'):
                         # Registration commits against current observations, not a queued stale scan.
@@ -136,6 +143,7 @@ class AccountingOwner:
                     elif operation == 'desktop_snapshot':
                         from tracker_desktop_model import current_print_forecast, snapshot as desktop_snapshot
                         result=desktop_snapshot(library,history_review,fleet.snapshot())
+                        result['discovered_spools']=discovery.snapshot(fleet.snapshot())
                         observed=guard.snapshot(result['selected_printer']);live=observed['monitor']
                         if live and 0<=__import__('time').time()-live['checked_at']<5:result['monitor'].update(live)
                         result['current_print_forecast']=current_print_forecast(result,lifecycle)
@@ -197,6 +205,7 @@ class AccountingOwner:
                         reconciliation=Reconciliation(lifecycle.recovery, service.accounting)
                         history_review=HistoryReview(service.accounting)
                         guard=Guard(library)
+                        discovery=Discovery(library, enabled=bool(getattr(self.fleet,'rfid_auto_sync',False)))
                     elif operation == 'export_backup':
                         import sqlite3, tempfile, base64
                         from pathlib import Path

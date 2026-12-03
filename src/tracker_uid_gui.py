@@ -98,6 +98,8 @@ def serve(owner, fleet, port=0, *, status_reader=None, sender=None, app_info=Non
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<(46*1024*1024 if self.path in ('/api/validate_backup','/api/restore_backup') else 16384):raise ValueError('Invalid request size')
                 data=json.loads(self.rfile.read(size))
+                if self.path=='/api/discovery_complete':
+                    return self.reply(200,owner.call('discovery_complete',**data))
                 if self.path=='/api/test_printer':
                     if not hasattr(owner,'connected') or set(data)!={'url'}:raise ValueError('Managed session and explicit URL required')
                     return self.reply(200,owner.call('test_printer',**data))

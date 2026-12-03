@@ -24,11 +24,12 @@ class ManagedFleet:
 
 
 class Session:
-    def __init__(self, directory, *, fleet_factory=UidFleet, worker_factory=None, allowed_urls=None):
+    def __init__(self, directory, *, fleet_factory=UidFleet, worker_factory=None, allowed_urls=None, rfid_auto_sync=False):
         self.directory=Path(directory).resolve();self.directory.mkdir(parents=True,exist_ok=True)
         self.fleet=ManagedFleet();self.lock=threading.RLock();self.workers=[];self.connected=False;self.closed=False
         self.fleet_factory=fleet_factory;self.worker_factory=worker_factory
         self.allowed_urls=None if allowed_urls is None else set(allowed_urls)
+        self.fleet.rfid_auto_sync = bool(rfid_auto_sync)
         self.owner=AccountingOwner(self.directory/'tracker.sqlite',self.fleet)
         self._load()
     def _load(self):

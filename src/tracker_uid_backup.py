@@ -9,7 +9,7 @@ from pathlib import Path
 MAX_BACKUP = 32 * 1024 * 1024
 
 # Additive 2.0 development schemas, never a generic "accept any missing table".
-RECOVERY_ADDITIONS = {'manual_placement_times', 'uid_printer_history', 'uid_recovery_profiles', 'uid_recovery_receipts',
+RECOVERY_ADDITIONS = {'uid_discovered_spools', 'uid_head_bindings', 'manual_placement_times', 'uid_printer_history', 'uid_recovery_profiles', 'uid_recovery_receipts',
                      'uid_replacement_state', 'uid_replacement_events', 'uid_print_state', 'uid_history_capture_links',
                      'uid_recovery_decisions', 'uid_history_decisions', 'uid_export_plans', 'uid_inventory_edits', 'uid_start_checks',
                      'uid_rfid_rolls', 'uid_rfid_aliases', 'uid_rfid_creations', 'uid_rfid_roll_keys'}
@@ -120,6 +120,8 @@ def restore(package, live, expected_revision):
                     for ident,payload in source.execute('SELECT identity,payload FROM uid_start_checks').fetchall():
                         value=json.loads(payload);value.update(state='warning',action=None,attempt=None,reason='Restored backup: printer commands require a new observed start')
                         source.execute('UPDATE uid_start_checks SET payload=? WHERE identity=?',(json.dumps(value),ident))
+                if source.execute("SELECT 1 FROM sqlite_master WHERE name='uid_head_bindings'").fetchone():
+                    source.execute('DELETE FROM uid_head_bindings')
                 source.execute('DELETE FROM uid_unlock_windows')
                 source.execute('DELETE FROM uid_unlock_attempts')
                 source.execute("UPDATE uid_remote_outbox SET state='uncertain' WHERE state IN ('held','pending','sending')")

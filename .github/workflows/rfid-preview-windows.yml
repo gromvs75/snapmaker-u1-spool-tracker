@@ -34,7 +34,8 @@ jobs:
         run: |
           import hashlib, json, os, pathlib, shutil, zipfile
           out = pathlib.Path('output/release'); out.mkdir(parents=True)
-          name = 'Snapmaker-Tracker-2.1.2-rfid-preview.2-Windows-x64'
+          version = json.loads(pathlib.Path('dev/labs/rfid_delivery/SOURCE-MANIFEST.json').read_text())['version']
+          name = 'Snapmaker-Tracker-'+version+'-Windows-x64'
           stage = pathlib.Path('output/package')/name; stage.mkdir(parents=True)
           app = stage/'Snapmaker-Tracker-RFID-Preview'
           shutil.copytree('output/native-dist/Snapmaker-Tracker-RFID-Preview', app)
@@ -61,7 +62,8 @@ jobs:
           assert shell['passed'] and shell['clean_exit']
           assert native['success'] and native['native_windows_tray_verified']
           exe=pathlib.Path(os.environ['TRACKER_TEST_EXE'])
-          report=dict(version='2.1.2-rfid-preview.2',platform='Windows x64',commit=os.environ['GITHUB_SHA'],
+          version=json.loads(pathlib.Path('dev/labs/rfid_delivery/SOURCE-MANIFEST.json').read_text())['version']
+          report=dict(version=version,platform='Windows x64',commit=os.environ['GITHUB_SHA'],
               executable_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),native_window_and_tray_verified=True,
               real_printer_used=False,installed_profile_used=False,published_release=False,
               workflow_run=os.environ['GITHUB_SERVER_URL']+'/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID'],

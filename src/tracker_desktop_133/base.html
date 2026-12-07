@@ -871,19 +871,19 @@ function updateLiveState(data) {
 async function pollLive() {
   if (liveRequest || fullLoadInFlight) return;
   liveRequest = api('/api/data');
-  try { updateLiveState(await liveRequest); }
+  try { const data = await liveRequest; updateLiveState(data); await window.desktopRefreshInventory?.(data); }
   catch (error) { console.warn('Dashboard live update failed:', error); }
   finally { liveRequest = null; }
 }
 async function changeLang(lang) {
   await act(async () => { await api('/api/lang', {language:lang}); await loadData(); });
 }
-async function loadData() {
+async function loadData(snapshot = null) {
   const sequence = ++fullLoadSequence;
   fullLoadInFlight = true;
   try {
     if (liveRequest) { try { await liveRequest; } catch (_) {} }
-    const data = await api('/api/data');
+    const data = snapshot || await api('/api/data');
     // A delayed refresh must not replace the result of a newer user action.
     if (sequence !== fullLoadSequence) return;
     currentLang = data.language || 'en';

@@ -22,6 +22,9 @@
  const base=window.desktopInventoryLoaded;
  window.desktopInventoryLoaded=data=>{
   base(data);
+  window.desktopUidStatus(data);
+ };
+ window.desktopUidStatus=data=>{
   const channel=data.uid_channels?.[data.selected_printer]||{state:'stopped',channels:{}};
   const printer=data.printers.find(p=>p.id===data.selected_printer);
   summary.textContent=(printer?printer.name+' · ':'')+label(channel.state);

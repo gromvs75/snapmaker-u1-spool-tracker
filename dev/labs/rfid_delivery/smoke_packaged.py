@@ -29,7 +29,8 @@ def run(executable, report):
                 client = build_opener(ProxyHandler({}))
                 with client.open(url, timeout=5) as response:
                     html = response.read().decode()
-                assert '2.1.2-rfid-preview.' in html
+                assert '2.2.1-rfid-preview.5' in html
+                assert 'desktopRefreshInventory' in html
                 assert 'discovery_complete' in html
                 with client.open(Request(url+'/api/desktop/data',
                     headers={'X-Tracker-Token':instance['token']}), timeout=5) as response:

@@ -8,7 +8,7 @@ import signal
 import sys
 import threading
 
-VERSION = '2.1.2-rfid-preview.2'
+VERSION = '2.2.1-rfid-preview.5'
 
 
 def data_directory():

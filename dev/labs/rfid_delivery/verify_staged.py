@@ -19,6 +19,7 @@ def main():
     source_root = args.root.resolve()
     manifest = json.loads((args.manifest or source_root/'SOURCE-MANIFEST.json').read_text())
     for name, digest in manifest['files'].items():
+        assert '__pycache__' not in Path(name).parts and not name.endswith(('.pyc', '.pyo')), name
         assert hashlib.sha256((source_root/name).read_bytes()).hexdigest() == digest, name
     sys.path.insert(0, str(source_root/'src'))
     import tracker_app

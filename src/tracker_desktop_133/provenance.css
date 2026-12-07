@@ -1,0 +1,13 @@
+/* Provenance Badges — Lazyweb variant 37881207, hypothesis 1. */
+.provenance-badge{display:inline-block;vertical-align:baseline;white-space:nowrap;margin-inline-start:6px;padding:2px 5px;border:1px solid #676d77;border-radius:3px;background:transparent;color:#c5c9d0;font-size:9px!important;line-height:1.25;font-weight:600;letter-spacing:.15px;font-variant-numeric:tabular-nums;}
+.provenance-badge[data-provenance=live]{border-color:#6d9e8d;color:#a6d9c6}
+.provenance-badge[data-provenance=manual]{border-color:#7599c8;color:#accbf2}
+.dash-source-short:after{content:none}
+.dash-source[data-source=spoolman] .dash-source-short>.provenance-badge:before{content:none}
+.dash-spool-info>div>strong>.provenance-badge{margin-top:3px;display:table;margin-inline-start:0}
+.dash-spool-info>div>strong{line-height:1.2}
+#desktop-tags-open>.provenance-badge{margin-inline-start:8px}
+/* Keep the value and its outline label together at the native Mac width. */
+.dash-source-short{font-size:10px;line-height:1.45}
+.dash-source-short>.provenance-badge{font-size:8px!important;margin-inline-start:5px;padding:2px 4px}
+.dash-spool-info>div>strong.provenance-empty>.provenance-badge{display:inline-block;margin-top:0;margin-inline-start:6px;vertical-align:middle}

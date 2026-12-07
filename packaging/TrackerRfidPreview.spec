@@ -28,5 +28,5 @@ coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='Snapmaker
 if sys.platform == 'darwin':
     app = BUNDLE(coll, name='Snapmaker-Tracker-RFID-Preview.app',
         bundle_identifier='app.snapmaker.tracker.rfid.preview', icon=str(ROOT/'packaging/AppIcon.icns'),
-        version='2.1.2', info_plist={'LSUIElement': True, 'CFBundleVersion': '2.1.202',
+        version='2.2.1', info_plist={'LSUIElement': True, 'CFBundleVersion': '2.2.105',
         'CFBundleShortVersionString': manifest['version'], 'CFBundleDisplayName': 'Tracker RFID Preview'})

@@ -26,6 +26,16 @@
  #rfid-complete-dialog form>h2,#rfid-complete-dialog form>p,#rfid-complete-dialog form>footer{grid-column:1/-1;margin:0}
  #rfid-complete-dialog h2{font-size:20px}
  #rfid-complete-dialog label{display:grid;gap:6px}#rfid-complete-dialog input{width:100%;box-sizing:border-box}
+ #rfid-complete-dialog .rfid-color-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+ #rfid-complete-dialog .rfid-color-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:relative}
+ #rfid-complete-dialog .rfid-color-choose{display:inline-flex;align-items:center;gap:10px;min-height:40px;padding:6px 12px;margin:0;white-space:nowrap}
+ #rfid-complete-dialog .rfid-color-swatch{display:block;width:26px;height:26px;flex:none;border:1px solid #aeb8c9;border-radius:50%;box-sizing:border-box}
+ #rfid-complete-dialog .rfid-color-swatch.is-unknown{background:linear-gradient(135deg,transparent 46%,#aeb8c9 47%,#aeb8c9 53%,transparent 54%)}
+ #rfid-complete-dialog .rfid-color-status{font-size:12px;color:var(--muted)}
+ #rfid-complete-dialog .rfid-color-clear{padding:4px 0;margin:0;background:none;border:0;text-decoration:underline;font-size:12px}
+ #rfid-complete-dialog .rfid-color-clear[hidden]{display:none}
+ #rfid-complete-dialog input.rfid-native-color{position:absolute;left:0;top:0;width:150px;height:40px;opacity:0;padding:0;border:0;pointer-events:none}
+ #rfid-complete-dialog .rfid-color-choose:focus-visible,#rfid-complete-dialog .rfid-color-clear:focus-visible{outline:2px solid #a7bbff;outline-offset:3px}
  #rfid-complete-dialog footer{display:flex;justify-content:flex-end;gap:12px}
  #rfid-complete-dialog .rfid-note{padding:12px;background:#29313d;border-radius:8px;line-height:1.5}
  #rfid-complete-dialog .rfid-error{color:#ffb5a8;white-space:pre-wrap}
@@ -52,12 +62,27 @@
   field('manufacturer',t('Производитель (если известен)','Manufacturer (if known)'),meta.manufacturer);
   field('material',t('Материал *','Material *'),meta.material,true);
   field('variant',t('Вариант материала','Material variant'),meta.variant_id);
-  field('color',t('Цвет для отображения','Display color'),meta.color?'#'+meta.color:'#808080');
-  inputs.color.type='color';
-  const colorKnown=node('input');colorKnown.type='checkbox';colorKnown.checked=Boolean(meta.color);
-  const colorLabel=node('label');colorLabel.append(colorKnown,node('span',t('Цвет указан','Color is specified')));
-  colorLabel.style.display='flex';colorLabel.style.gridColumn='1/-1';colorLabel.style.alignItems='center';colorKnown.style.width='auto';form.append(colorLabel);
-  inputs.color.disabled=!colorKnown.checked;colorKnown.onchange=()=>{inputs.color.disabled=!colorKnown.checked};
+  const colorField=node('div',undefined,'rfid-color-field');
+  const colorCaption=node('span',t('Цвет','Color'));colorCaption.id='rfid-color-label';
+  const colorRow=node('div',undefined,'rfid-color-row');
+  const colorInput=node('input');colorInput.type='color';colorInput.name='color';colorInput.value=meta.color?'#'+meta.color:'#808080';
+  colorInput.className='rfid-native-color';colorInput.tabIndex=-1;colorInput.setAttribute('aria-label',t('Выбрать цвет','Choose color'));inputs.color=colorInput;
+  const colorKnown={checked:Boolean(meta.color)};
+  const chooseColor=node('button',undefined,'rfid-color-choose');chooseColor.type='button';
+  const swatch=node('span',undefined,'rfid-color-swatch');swatch.setAttribute('aria-hidden','true');
+  chooseColor.append(swatch,node('span',t('Выбрать цвет','Choose color')));
+  const colorStatus=node('span',undefined,'rfid-color-status');colorStatus.setAttribute('aria-live','polite');
+  const clearColor=node('button',t('Убрать','Clear'),'rfid-color-clear');clearColor.type='button';clearColor.setAttribute('aria-label',t('Убрать выбранный цвет','Clear selected color'));
+  const paintColor=()=>{
+   swatch.classList.toggle('is-unknown',!colorKnown.checked);
+   swatch.style.backgroundColor=colorKnown.checked?colorInput.value:'';
+   colorStatus.textContent=colorKnown.checked?t('Цвет выбран','Color selected'):t('Цвет не указан','Color not specified');
+   clearColor.hidden=!colorKnown.checked;
+  };
+  chooseColor.onclick=()=>colorInput.click();
+  colorInput.onchange=()=>{colorKnown.checked=true;paintColor()};
+  clearColor.onclick=()=>{colorKnown.checked=false;paintColor()};
+  colorRow.append(chooseColor,colorStatus,clearColor,colorInput);colorField.append(colorCaption,colorRow);form.append(colorField);paintColor();
   form.append(node('p',meta.nominal_weight_g==null?
    t('На метке нет массы. Укажите начальный остаток.','The tag has no weight. Enter the starting balance.'):
    t('Начальный остаток взят с метки. При необходимости измените его перед сохранением.','The starting balance comes from the tag. You can change it before saving.'),'rfid-note'));

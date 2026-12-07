@@ -29,7 +29,7 @@
   const printer=data.printers.find(p=>p.id===data.selected_printer);
   summary.textContent=(printer?printer.name+' · ':'')+label(channel.state);
   channels.textContent=channel.state==='ready'?Object.entries(channel.channels).map(([head,c])=>'T'+head+': '+channelLabel(c.state)).join(' · '):'';
-  const open=el('desktop-tags-open'),count=data.observations.filter(r=>r.uid&&!r.spool).length;
+  const open=el('desktop-tags-open'),count=Object.values(channel.channels||{}).filter(c=>c.state==='present'&&c.uid).length;
   open.textContent='RFID / UID · '+(channel.state==='ready'?count:channel.state==='module_missing'?t('нет модуля','no module','kein Modul','немає модуля','sin módulo'):t('недоступен','unavailable','nicht verfügbar','недоступний','no disponible'));
   open.title=summary.textContent;
  };

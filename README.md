@@ -1,6 +1,6 @@
 # Tracker RFID Preview — isolated development build
 
-Version `2.2.1-rfid-preview.5`, based on verified Tracker 2.1.1 sources. This is
+Version `2.2.1-rfid-preview.6`, based on verified Tracker 2.1.1 sources. This is
 not a released replacement for 2.1.1. It uses its own empty profile named
 `Snapmaker Tracker RFID Preview`. It does not install an RFID module on U1.
 
@@ -36,7 +36,7 @@ including `_internal`; do not distribute its EXE alone. WebView2 is required.
 Windows GUI of this exact build remains unverified until its native acceptance
 report passes. Earlier preview builds do not validate this artifact. RFID auto
 assignment and restart persistence were checked on a physical U1 with the Mac
-preview.4; preview.5 adds the compact color chooser and needs final acceptance.
+preview.4; preview.6 adds the compact color chooser and needs final acceptance.
 
 ## Русский
 
@@ -47,4 +47,4 @@ preview.4; preview.5 adds the compact color chooser and needs final acceptance.
 Программа не устанавливает модуль на принтер. Старый GUI-кандидат не использовать.
 Windows GUI именно этой сборки пока не проверен. Автоматическое назначение RFID
 и сохранение карточки после перезапуска проверены на U1 с Mac preview.4;
-preview.5 добавляет компактный выбор цвета и требует итоговой приёмки.
+preview.6 добавляет компактный выбор цвета и требует итоговой приёмки.

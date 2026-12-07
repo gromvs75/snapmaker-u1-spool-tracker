@@ -84,7 +84,7 @@
   clearColor.onclick=()=>{colorKnown.checked=false;paintColor()};
   colorRow.append(chooseColor,colorStatus,clearColor,colorInput);colorField.append(colorCaption,colorRow);form.append(colorField);paintColor();
   form.append(node('p',meta.nominal_weight_g==null?
-   t('На метке нет массы. Укажите начальный остаток.','The tag has no weight. Enter the starting balance.'):
+   t('Начальная масса не получена. Укажите начальный остаток.','Initial weight was not received. Enter the starting balance.'):
    t('Начальный остаток взят с метки. При необходимости измените его перед сохранением.','The starting balance comes from the tag. You can change it before saving.'),'rfid-note'));
   field('remaining_g',t('Начальный остаток, г *','Starting balance, g *'),meta.nominal_weight_g??'',true);
   Object.assign(inputs.remaining_g,{type:'number',min:'0',max:'100000',step:'0.001'});

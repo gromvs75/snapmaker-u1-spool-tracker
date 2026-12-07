@@ -7,6 +7,9 @@ def validate_tag(value, uid):
     if not isinstance(value, dict):
         raise ValueError('Invalid RFID metadata')
     v = dict(value)
+    if v.get('format') == 'snapmaker-native':
+        from tracker_uid_native_metadata import validate
+        return validate(v, uid)
     if v.get('format') in EXTRA_FORMATS:
         return validate_extra_tag(v, uid)
     if v.get('format') in ('qidi', 'anycubic'):

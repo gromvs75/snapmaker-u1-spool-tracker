@@ -50,6 +50,8 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f: f.write('TRACKER_TEST_EXE='+str(exe)+'\n')
       - name: Frozen headless shell and graceful Windows shutdown
         run: python -B dev/labs/rfid_delivery/smoke_packaged.py --exe "$env:TRACKER_TEST_EXE" --report output/verification/packaged-smoke.json
+      - name: Frozen native RFID and OpenTag3D with isolated printer simulator
+        run: python -B dev/labs/rfid_delivery/verify_packaged_rfid.py --exe "$env:TRACKER_TEST_EXE" --output output/verification/frozen-rfid
       - name: Real native window, tray and simulated manual accounting
         run: python -B dev/labs/uid_candidate_bench/run.py --exe "$env:TRACKER_TEST_EXE" --output output/verification/native-window
       - name: Record verified build identity
@@ -59,15 +61,17 @@ jobs:
           root=pathlib.Path('output/verification')
           shell=json.loads((root/'packaged-smoke.json').read_text())
           native=json.loads((root/'native-window/results.json').read_text())
+          rfid=json.loads((root/'frozen-rfid/results.json').read_text())
           assert shell['passed'] and shell['clean_exit']
           assert native['success'] and native['native_windows_tray_verified']
+          assert rfid['passed'] and rfid['restart_preserves_id_and_used_balance']
           exe=pathlib.Path(os.environ['TRACKER_TEST_EXE'])
           version=json.loads(pathlib.Path('dev/labs/rfid_delivery/SOURCE-MANIFEST.json').read_text())['version']
           report=dict(version=version,platform='Windows x64',commit=os.environ['GITHUB_SHA'],
               executable_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),native_window_and_tray_verified=True,
               real_printer_used=False,installed_profile_used=False,published_release=False,
               workflow_run=os.environ['GITHUB_SERVER_URL']+'/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID'],
-              checks=dict(shell=shell,native=native))
+              checks=dict(shell=shell,native=native,rfid=rfid))
           pathlib.Path('output/release/WINDOWS-VERIFICATION.json').write_text(json.dumps(report,indent=2))
       - uses: actions/upload-artifact@v4
         if: always()

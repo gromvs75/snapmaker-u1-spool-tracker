@@ -141,8 +141,10 @@ class UidClient:
             self._feeders = parse_feeders(status)
             self._successful_responses += 1
 
-    def _accept(self, raw):
+    def _accept(self, raw, printer_status=None):
         value = validate_status(raw)
+        from tracker_uid_native_metadata import enrich
+        enrich(value, printer_status, self.max_observation_age)
         with self._lock:
             if self._raw and value['epoch'] == self._raw['epoch'] and value['sequence'] < self._raw['sequence']:
                 raise ValueError('Out-of-order snapshot')
@@ -206,6 +208,7 @@ class UidClient:
         has_uid = 'tracker_uid' in objects
         query = {'print_stats': None, 'webhooks': None}
         if has_uid: query['tracker_uid'] = None
+        if has_uid and 'filament_detect' in objects: query['filament_detect'] = None
         for name in objects:
             if name.startswith('filament_feed ') or name.startswith('filament_motion_sensor e'):
                 query[name] = None
@@ -215,7 +218,7 @@ class UidClient:
             with self._lock:
                 self._accept_printer(status)
                 if has_uid:
-                    try: self._accept(status['tracker_uid'])
+                    try: self._accept(status['tracker_uid'], status)
                     except (KeyError, TypeError, ValueError):
                         # A malformed/unsupported UID response must not fall back to
                         # manual authority or keep a stale recognized UID visible.

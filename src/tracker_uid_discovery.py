@@ -56,8 +56,10 @@ class Discovery:
             tag = validate_tag(row['tag'], uid)
         except (ValueError, KeyError, TypeError, OverflowError):
             return {}
-        return {key: tag.get(key) for key in ('manufacturer', 'material', 'variant_id',
-            'color', 'nominal_weight_g', 'diameter_mm', 'format')}
+        keys = ['manufacturer', 'material', 'variant_id', 'color', 'nominal_weight_g', 'diameter_mm', 'format']
+        if tag['format'] == 'snapmaker-native':
+            keys += ['actual_manufacturer', 'metadata_source']
+        return {key: tag.get(key) for key in keys}
 
     def refresh(self, fleet):
         if not self.enabled:

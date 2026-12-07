@@ -6,6 +6,7 @@ metadata and OpenTag3D through the actual packaged WebSocket client/runtime.
 import argparse
 import asyncio
 import copy
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -136,8 +137,9 @@ def run(executable, output):
             assert other['remaining_g']==1000 and other['material']=='PETG'
             stop()
             # Only the disposable, stopped test profile is edited to model usage.
-            with sqlite3.connect(profile/'tracker.sqlite') as db:
-                db.execute('UPDATE uid_spools SET remaining_mg=321123 WHERE uid=?',(ORIGINAL,))
+            with closing(sqlite3.connect(profile/'tracker.sqlite')) as db:
+                with db:
+                    db.execute('UPDATE uid_spools SET remaining_mg=321123 WHERE uid=?',(ORIGINAL,))
             launch();connect()
             def rebound():
                 d=data()

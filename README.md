@@ -1,6 +1,6 @@
 # Tracker RFID Preview — isolated development build
 
-Version `2.2.1-rfid-preview.6`, based on verified Tracker 2.1.1 sources. This is
+Version `2.2.1-rfid-preview.7`, based on verified Tracker 2.1.1 sources. This is
 not a released replacement for 2.1.1. It uses its own empty profile named
 `Snapmaker Tracker RFID Preview`. It does not install an RFID module on U1.
 
@@ -34,9 +34,12 @@ Mac output: `dist/Snapmaker-Tracker-RFID-Preview.app`.
 Windows output: the WHOLE `dist/Snapmaker-Tracker-RFID-Preview` directory,
 including `_internal`; do not distribute its EXE alone. WebView2 is required.
 Windows GUI of this exact build remains unverified until its native acceptance
-report passes. Earlier preview builds do not validate this artifact. RFID auto
-assignment and restart persistence were checked on a physical U1 with the Mac
-preview.4; preview.6 adds the compact color chooser and needs final acceptance.
+report passes. Earlier preview builds do not validate this artifact. A simulator
+check does not replace the Windows tester's verification with a physical U1.
+RFID auto-assignment was checked on a physical U1 with Mac preview.7, including
+native Snapmaker metadata. The Windows tester uses their own spools and available
+holders; no particular tag, UID, material, mass or head is required. This package
+contains no preconfigured printer or spool database.
 
 ## Русский
 
@@ -45,6 +48,9 @@ preview.4; preview.6 adds the compact color chooser and needs final acceptance.
 из стабильного Tracker; исходную копию сохранить для возврата к 2.1.1. Новые
 резервные копии preview не предназначены для обратного импорта в 2.1.1.
 Программа не устанавливает модуль на принтер. Старый GUI-кандидат не использовать.
-Windows GUI именно этой сборки пока не проверен. Автоматическое назначение RFID
-и сохранение карточки после перезапуска проверены на U1 с Mac preview.4;
-preview.6 добавляет компактный выбор цвета и требует итоговой приёмки.
+Windows GUI именно этой сборки считается проверенным только после успешного
+отчёта её автоматической проверки. Проверка на симуляторе не заменяет проверку
+тестировщиком на физическом U1. В Mac preview.7 на U1 проверено автоматическое
+назначение, включая данные оригинальной метки Snapmaker. Тестировщик Windows
+использует свои катушки и доступные держатели; определённые UID, материал, масса
+или головка не требуются. Пакет не содержит настроенного принтера или базы катушек.

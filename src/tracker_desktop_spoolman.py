@@ -5,6 +5,7 @@ import time
 from tracker_desktop_inventory import context
 from tracker_uid_accounting import AccountingConflict
 from tracker_uid_library import revision
+from tracker_uid_remote_link import attach_current
 
 
 def configuration_revision(values):
@@ -63,7 +64,10 @@ def change(library,action,data,expected_revision,request_id,confirmed,*,fleet):
             pid=ctx['printer_id'];ch=str(data['slot']);current=db.execute('SELECT * FROM manual_assignments WHERE printer_id=? AND channel=?',(pid,ch)).fetchone()
             if current:a._unlock_guard(pid,current['spool_id'])
             link=db.execute('SELECT spool_id FROM uid_remote_links WHERE url=? AND remote_id=?',(url,data['id'])).fetchone()
-            if link:
+            tagged=attach_current(library,ctx,fleet,ch,url,data['id'])
+            if tagged is not None:
+                result=tagged
+            elif link:
                 result=a._assign_manual(pid,ch,link[0],fleet,current['version'] if current else '')
             else:
                 result=library._create(item['name'],item['remaining_g'],fleet=fleet,remote=dict(url=url,id=data['id'],revision=data['catalog_revision']),

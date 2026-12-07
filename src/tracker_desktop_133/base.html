@@ -972,7 +972,7 @@ async function loadData(snapshot = null) {
       const identity = node('div', undefined, 'inventory-name');
       if (window.trackerSpoolArt) identity.append(window.trackerSpoolArt(spool.color));
       const title = node('span');title.append(node('strong', spool.name.replace(/^\[Spoolman #\d+\]\s*/, '')));
-      title.append(node('small', spool.spoolman ? 'Spoolman #' + spool.spoolman.id : (currentLang === 'ru' ? 'Локальная катушка' : 'Local spool')));
+      title.append(node('small', spool.spoolman ? 'Spoolman #' + spool.spoolman.id : ({ru:'Локальная катушка',en:'Local spool',de:'Lokale Spule',uk:'Локальна котушка',es:'Bobina local'}[currentLang] || 'Local spool')));
       identity.append(title);nameCell.append(identity);
       const picker = node('details', undefined, 'color-picker');
       picker.append(node('summary', currentLang === 'ru' ? 'Цвет' : 'Color'));

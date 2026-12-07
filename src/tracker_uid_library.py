@@ -198,7 +198,7 @@ class Library:
                 SELECT s.spool_id, s.remaining_mg, l.remote_id,
                        (SELECT COUNT(*) FROM uid_remote_outbox o WHERE o.spool_id=s.spool_id) AS deliveries
                 FROM uid_remote_links l JOIN uid_spools s USING(spool_id)
-                WHERE l.url=?
+                WHERE l.url=? AND s.uid IS NULL
                 AND NOT EXISTS (
                     SELECT 1 FROM uid_remote_outbox o WHERE o.spool_id=s.spool_id AND o.state<>'sent'
                 )

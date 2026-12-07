@@ -9,7 +9,7 @@ import time
 from urllib.request import build_opener, ProxyHandler, Request
 
 
-def run(executable, report):
+def run(executable, report, version='2.2.1-rfid-preview.7'):
     with tempfile.TemporaryDirectory(prefix='rfid-packaged-smoke-') as name:
         profile = Path(name)
         env = dict(os.environ, TRACKER20_DATA_DIR=str(profile), TRACKER_BENCH_HEADLESS='1')
@@ -29,7 +29,7 @@ def run(executable, report):
                 client = build_opener(ProxyHandler({}))
                 with client.open(url, timeout=5) as response:
                     html = response.read().decode()
-                assert '2.2.1-rfid-preview.7' in html
+                assert version in html
                 assert 'desktopRefreshInventory' in html
                 assert 'discovery_complete' in html
                 with client.open(Request(url+'/api/desktop/data',
@@ -59,5 +59,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--version', default='2.2.1-rfid-preview.7')
     args = parser.parse_args()
-    run(args.exe, args.report)
+    run(args.exe, args.report, args.version)

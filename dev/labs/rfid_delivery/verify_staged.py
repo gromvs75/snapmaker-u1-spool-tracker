@@ -28,7 +28,9 @@ def main():
     from tracker_uid_session import Session
     import inspect
     assert 'rfid_auto_sync=True' in inspect.getsource(tracker_app.main)
-    assert "'Snapmaker Tracker RFID Preview'" in inspect.getsource(tracker_app.data_directory)
+    expected_profile = 'Snapmaker Tracker 2.1' if manifest.get('release') else 'Snapmaker Tracker RFID Preview'
+    assert repr(expected_profile) in inspect.getsource(tracker_app.data_directory)
+    assert tracker_app.VERSION == manifest['version']
 
     uid = '04AABBCCDDEEFF'
     tag = dict(schema=1, format='opentag', uid=uid, identity='opentag:chip:'+uid,

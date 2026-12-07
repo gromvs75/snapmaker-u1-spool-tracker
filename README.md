@@ -1,4 +1,8 @@
+[![Snapmaker U1 Spool Tracker 2.2.1 — NFC/RFID, macOS and Windows; RFID module downloads separately](docs/releases/assets/2.2.1/cover-en.png)](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.1)
+
 # Snapmaker U1 Spool Tracker 2.2.1
+
+**[Get release 2.2.1](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.1) · [Read the illustrated guide](docs/guides/Tracker-2.2.1-Guide-EN.md)**
 
 Track filament, spool balances and print history across multiple Snapmaker U1 printers in one shared library. Manual tracking works without a printer module; NFC/RFID adds automatic spool discovery and assignment when the U1 confirms filament feeding. Spoolman is optional.
 
@@ -31,7 +35,6 @@ English is the primary public documentation language. **Russian, German, Ukraini
 
 The module was tested on **original Snapmaker U1 firmware `2.1.2.159_20261110113009`**. Extended firmware is not required. The recovery kit does not contain firmware: its guide links directly to the official Snapmaker download and explains verification. Fully roll back before an official firmware update; compatibility and module persistence after OTA are not guaranteed.
 
-![Tracker overview with spool balances and data-source badges — isolated demonstration](https://raw.githubusercontent.com/gromvs75/snapmaker-u1-spool-tracker/v2.2.1/docs/guides/assets/tracker-221/overview-en.png)
 
 ## Snapmaker Orca: plate numbers
 

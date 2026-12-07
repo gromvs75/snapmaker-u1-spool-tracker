@@ -122,7 +122,9 @@ def current_print_forecast(data, lifecycle):
         remaining = spools[sid]['remaining_g']
         after = None if sid in uncertain else remaining - usage['pending_mg'] / 1000
         deficit = None if after is None else max(0, round(data['safety_margin_g'] - after, 9))
-        rows.append(dict(tool='T' + channel, spool_id=sid, used=usage['planned_g'], after=after,
+        live_g = usage.get('live_g') if sid not in uncertain else None
+        rows.append(dict(live_used=live_g, live_remaining=None if live_g is None else remaining - live_g,
+                         tool='T' + channel, spool_id=sid, used=usage['planned_g'], after=after,
                          deficit=deficit, unknown=after is None, enough=deficit == 0))
     return rows
 

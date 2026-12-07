@@ -80,7 +80,7 @@
    const estimate=(spool&&row?.spool_id===sid)||(orca&&!spool&&!row.spool_id)?row:null;
    const usageLabel=printing?t('По G-code','G-code estimate','Laut G-Code','За G-code','Según G-code'):
     orca?t('По назначениям Orca','Orca assignment','Orca-Zuordnung','За призначенням Orca','Asignación de Orca'):
-    t('По нарезке','Slice usage','Slicing-Verbrauch','За нарізкою','Consumo previsto');
+    t('Прогноз нарезки','Slice forecast','Slicing-Prognose','Прогноз нарізки','Previsión de laminado');
    const signature=JSON.stringify([estimate,estimate&&usageLabel,spool,channel?.state,channel?.uid,channel?.tag,data.slot_status?.[String(i+1)],rfid(data,i,spool),active,currentLang]);
    if(head.dataset.dashboard===signature)return;head.dataset.dashboard=signature;
    head.classList.toggle('selected-head',active);
@@ -103,11 +103,19 @@
    smButton.type='button';smButton.onclick=()=>{el('nav-settings').click();document.querySelector('[data-settings-section=spoolman]').click()};statuses.append(smButton);
    if(spool&& !['recognized','manual_confirmed'].includes(data.slot_status?.[String(i+1)]))statuses.append(node('small',t('Назначение требует проверки','Assignment needs review','Zuordnung prüfen','Призначення потребує перевірки','Revise la asignación'),'dash-warning'));
    const children=[stripe,info,balance,meter,note];
+   if(estimate&&known(estimate.live_used)&&Number.isFinite(estimate.live_remaining)){
+    const live=node('div',undefined,'dash-head-forecast');
+    const used=t('Расход сейчас ≈','Used so far ≈','Bisher verbraucht ≈','Витрати зараз ≈','Consumo actual ≈');
+    const left=t('Остаток сейчас ≈','Remaining now ≈','Aktueller Rest ≈','Поточний залишок ≈','Saldo actual ≈');
+    live.append(node('small',used+' '+displayGrams(estimate.live_used)+' '+gramUnit()),
+                node('strong',left+' '+displayGrams(Math.max(0,estimate.live_remaining))+' '+gramUnit()));
+    children.push(live);
+   }
    if(estimate){
     const used=usageLabel+' '+estimate.used.toLocaleString(currentLang,{maximumFractionDigits:3})+' '+gramUnit();
     const result=estimate.unknown?spool?words.balance():
      t('Назначьте катушку','Assign a spool','Spule zuweisen','Призначте котушку','Asigne una bobina'):estimate.enough
-     ? t('После ≈','After ≈','Danach ≈','Після ≈','Después ≈')+' '+displayGrams(estimate.after)+' '+gramUnit()
+     ? (printing?t('После текущей печати ≈','After this print ≈','Nach diesem Druck ≈','Після поточного друку ≈','Tras esta impresión ≈'):t('Если напечатать ≈','If printed ≈','Bei erneutem Druck ≈','Якщо надрукувати ≈','Si se imprime ≈'))+' '+displayGrams(estimate.after)+' '+gramUnit()
      : t('Не хватает с резервом','Short with reserve','Fehlt mit Reserve','Не вистачає із запасом','Falta con reserva')+' '+displayGrams(estimate.deficit)+' '+gramUnit();
     const preview=node('div',undefined,'dash-head-forecast '+(estimate.unknown?'unknown':estimate.enough?'ok':'shortage'));
     preview.append(node('small',used),node('strong',result));

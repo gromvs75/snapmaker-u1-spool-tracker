@@ -9,7 +9,7 @@
  function spoolName(id,data,name,channels=[]){
   const spool=data.spools[id],label=node('span',undefined,'uid-spool-label');label.dataset.spool=id||'';
   if(channels.length)label.append(node('span',channels.map(c=>'T'+c).join(', ')+' ·','uid-spool-head'));
-  if(spool&&!spool.uid){
+  if(spool){
    const dot=node('span',undefined,'spool-picker-dot');dot.setAttribute('aria-hidden','true');
    if(validColor(spool.color))dot.style.backgroundColor=spool.color;else dot.classList.add('spool-picker-dot-unknown');
    dot.title=validColor(spool.color)?text('Цвет ','Color ')+spool.color:text('Цвет не задан','Color not set');label.append(dot);
@@ -159,7 +159,9 @@
     if(spool)amount.max=Math.min(spool.remaining_mg,100000000)/1000;
     sync();
    };
-   rows.push(entry);container.insertBefore(row,add);sync();return select;
+   rows.push(entry);container.insertBefore(row,add);sync();
+   const picker=window.desktopSpoolPicker(select,data.spools);
+   return picker.button;
   }
   add.onclick=()=>addRow().focus();
   container.append(add);addRow();dialog.append(container);
@@ -201,7 +203,9 @@
    submitted=encoded;
    if(manual){manual.container.inert=true;note.disabled=true;ack.disabled=true}
    try{
-    await api('/api/history_decide',payload);await loadData();
+    await api('/api/history_decide',payload);
+    if(!rows.some(([s])=>linked(s))){dialog.close();await loadData();return}
+    await loadData();
     const result=await detail(d.job.job_key);
     if(result.remote_operations.length)await deliveryStep(d.job.job_key,desktopFormData||data);else dialog.close();
    }finally{

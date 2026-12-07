@@ -9,7 +9,9 @@
  const brand=node('div',undefined,'graphite-brand'),oldBrand=header.querySelector('.brand-text');
  header.prepend(brand);brand.append(header.querySelector('.brand-logo'),node('strong','Spool Tracker'));
  const about=node('details',undefined,'graphite-about');about.append(label(node('summary'),'О приложении','About','Über die App','Про застосунок','Acerca de'),oldBrand);
- document.querySelector('.graphite-footer').append(about);
+ const developerLink=()=>{const a=node('a',undefined,'graphite-developer');a.href='https://app.replixcast.com';a.target='_blank';a.rel='noopener noreferrer';return label(a,'Создано ReplixCast ↗','Made by ReplixCast ↗','Entwickelt von ReplixCast ↗','Створено ReplixCast ↗','Creado por ReplixCast ↗')};
+ const credit=node('div',undefined,'graphite-about-credit');credit.append(developerLink());oldBrand.append(credit);
+ document.querySelector('.graphite-footer').append(developerLink(),about);
  const printerLabel=context.querySelector('label');printerLabel.classList.add('graphite-printer-label');
  // Keep the accessible label while replacing its visual text with a printer glyph.
  printerLabel.setAttribute('aria-label',printerLabel.textContent);

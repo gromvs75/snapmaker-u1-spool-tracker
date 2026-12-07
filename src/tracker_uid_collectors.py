@@ -14,7 +14,7 @@ from urllib.request import Request,build_opener,ProxyHandler,HTTPRedirectHandler
 from gcode import parse_u1_gcode_handle,parse_filament_parameters_handle
 from tool_mapping import validate_mapping
 from tracker_uid_runtime import PrinterWorkers,ModelInventoryStore,history_read_timeout
-from tracker_uid_recorder import MotionStreamRecorder
+from tracker_uid_recorder import MotionStreamRecorder, StreamError, accept_subscription, subscribe_motion
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -83,13 +83,24 @@ class ReadOnlyMoonraker:
             return dict(logical_weights=weights,parameters=params+[None]*(4-len(params)),filament_type=after.get('filament_type'),file_sha256=digest.hexdigest(),layers=layers,layer_error=layer_error,metadata={k:after.get(k) for k in ('slicer','filament_type','filament_weight')})
 
 
+class MotionWebInterface(ConnectionError):
+    """The configured bridge endpoint returned a regular HTTP page."""
+
+
 class MotionSocket:
     def __init__(self,url):
         import websocket
         self.transport=websocket
         u=urlsplit(url)
         target=urlunsplit(('wss' if u.scheme=='https' else 'ws',u.netloc,u.path.rstrip('/')+'/klippysocket','',''))
-        self.ws=websocket.create_connection(target,timeout=2,http_proxy_host=None,redirect_limit=0)
+        try:
+            self.ws=websocket.create_connection(target,timeout=2,http_proxy_host=None,redirect_limit=0)
+        except websocket.WebSocketBadStatusException as exc:
+            # The stock port-80 proxy serves Fluidd HTML for /klippysocket.
+            # Keep the error stable and bounded; do not log response HTML/headers.
+            if exc.status_code == 200:
+                raise MotionWebInterface('Motion stream unavailable: /klippysocket returned HTTP 200 instead of a WebSocket. Use the Moonraker address (stock U1: port 7125).') from None
+            raise ConnectionError('Motion stream WebSocket rejected (HTTP %s).' % exc.status_code) from None
         self.ws.settimeout(.5)
     def send(self,raw):self.ws.send(raw.decode() if isinstance(raw,bytes) else raw)
     def receive(self):
@@ -99,6 +110,31 @@ class MotionSocket:
         if len(raw)>2_000_000:raise ValueError('Motion frame too large')
         return json.loads(raw)
     def close(self):self.ws.close(timeout=.5)
+
+
+def probe_motion(url):
+    """Verify subscriptions, then close without starting a collector."""
+    import websocket
+    sock = None
+    try:
+        sock = MotionSocket(url)
+        pending = subscribe_motion(sock)
+        deadline = time.monotonic() + 3
+        while pending and time.monotonic() < deadline:
+            try:
+                reply = sock.receive()
+            except socket.timeout:
+                continue
+            if isinstance(reply, dict):
+                accept_subscription(reply, pending)
+        return 'unavailable' if pending else 'subscribed'
+    except MotionWebInterface:
+        return 'web_interface'
+    except (OSError, ValueError, StreamError, websocket.WebSocketException):
+        return 'unavailable'
+    finally:
+        if sock is not None:
+            sock.close()
 
 
 class ProfileHistory:
@@ -164,7 +200,12 @@ class ProfileHistory:
                     raise ValueError('Print changed during history/status boundary verification')
                 active=[j for j in jobs if j.get('status')=='in_progress' and j.get('filename')==stats.get('filename')]
             if stats.get('state') in ('printing','paused'):
-                if len(active)!=1:raise ValueError('Unique active history identity unavailable')
+                if not active:
+                    # Moonraker can publish print_stats before persisting its
+                    # history ID. Retry without invalidating the motion capture.
+                    return jobs
+                if len(active) != 1:
+                    raise ValueError('Unique active history identity unavailable')
                 job=active[0];key=self.identity(job);mapping,replenished=self.mapping(status)
                 if type(key[1]) not in (int,float) or not math.isfinite(key[1]) or key[1]<=0:raise ValueError('Invalid history start')
                 old=getattr(self.store,'_motion_slicer_profile',None)
@@ -228,7 +269,10 @@ def create_workers(owner,printer,directory):
     history.history_sink=lambda jobs:owner.call('observe_history',printer['id'],jobs)
     history.binding_sink=lambda jobs:owner.call('history',printer['id'],jobs)
     status_client=ReadOnlyMoonraker(printer['url'])
-    worker=PrinterWorkers(owner,printer['id'],lambda proxy,pid:MotionStreamRecorder(store,proxy,pid),
+    def recorder(proxy, pid):
+        return MotionStreamRecorder(store, proxy, pid, on_subscribed=worker.motion_subscribed)
+
+    worker=PrinterWorkers(owner,printer['id'],recorder,
                           lambda:MotionSocket(printer['url']),history,config,poll_interval=.5,reconnect_interval=.5,status_reader=status_client.monitor_status)
     def guard_check(job,profile):
         from tracker_uid_guard import execute

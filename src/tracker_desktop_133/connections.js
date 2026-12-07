@@ -29,18 +29,36 @@
   await desktopCore('settings',{values:{printers,printer_names:Object.fromEntries(printers.map(p=>[p.id,p.name])),selected_printer:id,guard_modes:guardModes},expected_revision:expectedRevision});await loadData();window.reportSettingsSaved?.();
  })},true);
  const probe=el('printer-test'),probeResult=el('printer-test-result');let probeBusy=false,probeSequence=0;
- const clearProbe=()=>{probeSequence++;probeResult.textContent='';delete probeResult.dataset.state};
+ const moonrakerPort=node('button',undefined,'subtle');moonrakerPort.type='button';moonrakerPort.hidden=true;
+ probeResult.after(moonrakerPort);
+ const clearProbe=()=>{probeSequence++;probeResult.textContent='';delete probeResult.dataset.state;moonrakerPort.hidden=true};
+ moonrakerPort.onclick=()=>{
+  const address=new URL(url());
+  el('printer-host').value=address.hostname;
+  el('printer-port').value=7125;
+  clearProbe();
+  probe.click();
+ };
  add.addEventListener('click',clearProbe);
  for(const id of ['printer-host','printer-port','desktop-printer-picker'])el(id).addEventListener(id==='desktop-printer-picker'?'change':'input',clearProbe);
  probe.addEventListener('click',async e=>{
   e.preventDefault();e.stopImmediatePropagation();if(probeBusy)return;
-  const sequence=++probeSequence,target=url();probeBusy=true;probe.disabled=true;
+  const sequence=++probeSequence,target=url();probeBusy=true;probe.disabled=true;moonrakerPort.hidden=true;
   probeResult.dataset.state='pending';probeResult.textContent=t('Проверяем соединение…','Checking connection…','Verbindung wird geprüft…','Перевіряємо з’єднання…','Comprobando conexión…')+' '+target;
   try{
    const result=await desktopCore('test_printer',{url:target});if(sequence!==probeSequence)return;
-   probeResult.dataset.state='ok';
+   const subscribed=result.motion_state==='subscribed';
+   probeResult.dataset.state=subscribed?'ok':'error';
+   const motion=subscribed
+    ?t('Поток расхода подключён','Usage stream subscribed','Verbrauchsdaten abonniert','Потік витрат підключено','Flujo de consumo conectado')
+    :t('Автосписание недоступно: нет потока расхода','Automatic accounting unavailable: no usage stream','Automatische Buchung nicht verfügbar: kein Verbrauchsdatenstrom','Автоматичне списання недоступне: немає потоку витрат','Registro automático no disponible: no hay flujo de consumo');
+   const address=new URL(target);
+   if(result.motion_state==='web_interface'&&address.protocol==='http:'&&!address.port&&address.pathname==='/'){
+    moonrakerPort.textContent=t('Проверить порт 7125','Test port 7125','Port 7125 prüfen','Перевірити порт 7125','Comprobar el puerto 7125');
+    moonrakerPort.hidden=false;
+   }
    const state=({printing:t('Печать идёт','Printing','Druck läuft','Друк триває','Imprimiendo'),paused:t('Пауза','Paused','Pausiert','Пауза','En pausa'),standby:t('Ожидание','Standby','Bereit','Очікування','En espera'),complete:t('Печать завершена','Print complete','Druck abgeschlossen','Друк завершено','Impresión finalizada')})[result.state]||result.state;
-   probeResult.textContent=t('Moonraker отвечает','Moonraker responds','Moonraker antwortet','Moonraker відповідає','Moonraker responde')+' · '+state+' · '+(result.uid_available?t('Модуль UID доступен','UID module available','UID-Modul verfügbar','Модуль UID доступний','Módulo UID disponible'):t('Модуль UID не обнаружен','UID module not found','UID-Modul nicht gefunden','Модуль UID не знайдено','Módulo UID no encontrado'))+' · '+target+' · '+new Date().toLocaleTimeString(currentLang)+'. '+t('Разовая проверка; постоянное подключение не запускалось.','One-time check; continuous connection was not started.','Einmalige Prüfung; keine dauerhafte Verbindung gestartet.','Разова перевірка; постійне підключення не запускалося.','Comprobación puntual; no se inició una conexión continua.');
+   probeResult.textContent=t('Moonraker отвечает','Moonraker responds','Moonraker antwortet','Moonraker відповідає','Moonraker responde')+' · '+state+' · '+motion+' · '+(result.uid_available?t('Модуль UID доступен','UID module available','UID-Modul verfügbar','Модуль UID доступний','Módulo UID disponible'):t('Модуль UID не обнаружен','UID module not found','UID-Modul nicht gefunden','Модуль UID не знайдено','Módulo UID no encontrado'))+' · '+target+' · '+new Date().toLocaleTimeString(currentLang)+'. '+t('Разовая проверка; постоянное подключение не запускалось.','One-time check; continuous connection was not started.','Einmalige Prüfung; keine dauerhafte Verbindung gestartet.','Разова перевірка; постійне підключення не запускалося.','Comprobación puntual; no se inició una conexión continua.');
   }catch(error){if(sequence!==probeSequence)return;probeResult.dataset.state='error';probeResult.textContent=t('Не удалось проверить соединение: ','Connection check failed: ','Verbindungsprüfung fehlgeschlagen: ','Не вдалося перевірити з’єднання: ','No se pudo comprobar la conexión: ')+target+' · '+error.message}
   finally{probeBusy=false;probe.disabled=false}
  },true);

@@ -127,6 +127,7 @@ class AccountingOwner:
                             for head in heads:
                                 if head['spool']:
                                     head['active_print_mg'] = None if pending is None else pending.get(head['spool']['spool_id'], 0)
+                    elif operation == 'live_usage':result=lifecycle.live_usage(*args,**kwargs)
                     elif operation == 'monitor_status':result=guard.status(*args,**kwargs)
                     elif operation == 'monitor_clear':result=guard.live.pop(args[0],None)
                     elif operation == 'monitor_error':
@@ -270,6 +271,7 @@ class QueuedLifecycle:
     def attach_active(self, *args): return self.owner.call('attach_active', *args)
     def terminal(self, printer_id, evidence): return self.owner.call('terminal', printer_id, evidence)
     def phase(self, *args): return self.owner.call('phase', *args)
+    def live_usage(self, *args): return self.owner.call('live_usage', *args)
     def disconnected(self, printer_id, reason='Motion disconnected'):
         return self.owner.call('disconnected', printer_id, reason)
 
@@ -295,6 +297,7 @@ class PrinterWorkers:
         self.socket_lock = threading.Lock()
         self.socket = None
         self.recorder = None
+        self.motion_state = "connecting"
         self.threads = [threading.Thread(target=self._motion, name=f'motion-{printer_id}'),
                         threading.Thread(target=self._history, name=f'history-{printer_id}')]
         if status_reader is not None:
@@ -314,6 +317,9 @@ class PrinterWorkers:
         else:
             self.proxy.disconnected(self.printer_id, str(error))
 
+    def motion_subscribed(self):
+        self.motion_state = "subscribed"
+
     def _motion(self):
         try:
             self.recorder = self.recorder_factory(self.proxy, self.printer_id)
@@ -326,12 +332,18 @@ class PrinterWorkers:
                     if self.stop_event.is_set(): break
                     self.recorder._capture(sock, self.config)
                 except Exception as exc:
-                    self._gap(exc)
+                    from tracker_uid_collectors import MotionWebInterface
+                    self.motion_state = 'web_interface' if isinstance(exc, MotionWebInterface) else 'unavailable'
+                    if not self.stop_event.is_set():
+                        self._gap(exc)
                 finally:
+                    if self.motion_state == 'subscribed':
+                        self.motion_state = 'unavailable'
                     if sock is not None: sock.close()
                     with self.socket_lock: self.socket = None
                 self.stop_event.wait(self.reconnect_interval)
         except Exception as exc:
+            self.motion_state = 'unavailable'
             self._gap(exc)
         finally:
             if self.recorder is not None: self.recorder.stop()

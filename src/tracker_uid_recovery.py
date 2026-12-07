@@ -250,6 +250,7 @@ class Recovery:
 
     def verify_manual_capture(self, key, capture, snapshot, accounting, tools, totals, plan, context, manual_used):
         from tracker_printer_capabilities import manual_available
+        from tag_evidence import known_on_head
         evidence = json.loads(capture['evidence'])
         token = self.db.execute('SELECT token FROM uid_job_connections WHERE job_key=?', (key,)).fetchone()
         late_attachment = key == capture['history_key']
@@ -273,7 +274,7 @@ class Recovery:
                 raise ValueError('Conflicting spool observation')
             i = int(ch)
             tags = evidence['tags']
-            if tags.get('known') and not tags['unchanged'][i]:
+            if known_on_head(tags, i) and not tags['unchanged'][i]:
                 raise ValueError('Spool tag changed during the print')
             if not feed['covered'][i] or feed['runouts'][i] or feed['insertions'][i]:
                 raise ValueError('Filament placement changed or was unobserved')

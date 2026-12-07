@@ -415,8 +415,6 @@ body.graphite{padding:0;margin:0}
 .graphite #settings-account-title{margin-bottom:24px}
 .graphite .guard-control{display:grid;gap:8px;max-width:720px}
 .graphite .guard-control select{width:100%;min-height:38px}
-.graphite .gd-language-list{display:grid;gap:0}
-.graphite .gd-language-list label{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid var(--border)}
 .graphite .gd-decisions{display:grid;gap:8px}
 .graphite .gd-decisions .gd-decision{display:flex;align-items:center;gap:10px;text-align:left;background:none;border-color:var(--border);color:var(--muted);padding:12px}
 .graphite .gd-decision::before{content:'';width:14px;height:14px;flex:none;border:1px solid var(--muted);border-radius:50%}
@@ -451,3 +449,9 @@ body.graphite{padding:0;margin:0}
 .graphite #history-start-checks .desktop-check{background:transparent!important;border:1px solid var(--border)!important;color:var(--muted)!important}
 
 .graphite .graphite-assignment{display:block;color:var(--muted);font-size:11px;line-height:1.5;margin-top:8px}
+
+.graphite-developer{color:#a7baff;text-decoration:none;font-size:12px;font-weight:600;white-space:nowrap}
+.graphite-developer:hover{text-decoration:underline;color:#d0daff}
+.graphite-developer:focus-visible{outline:2px solid #a7baff;outline-offset:3px;border-radius:3px}
+.graphite-about-credit{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}
+.graphite-about-credit .graphite-developer{font-size:14px}

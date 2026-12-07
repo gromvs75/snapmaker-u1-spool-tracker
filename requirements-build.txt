@@ -1,0 +1,8 @@
+pyinstaller==6.22.3
+pystray==0.19.5
+Pillow==11.3.0
+filelock==3.16.1
+pywebview==6.2.1
+websocket-client==1.8.0
+pytest==8.3.5
+pywin32==311; sys_platform == "win32"

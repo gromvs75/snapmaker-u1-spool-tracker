@@ -8,7 +8,7 @@ import signal
 import sys
 import threading
 
-VERSION = '2.2.1'
+VERSION = '2.2.2'
 
 
 def data_directory():
@@ -26,7 +26,7 @@ def data_directory():
 
 def build_info():
     path = Path(__file__).with_name('tracker_build.json')
-    info = json.loads(path.read_text()) if path.exists() else {'commit':'development','built_at':None}
+    info = json.loads(path.read_text()) if path.exists() else {'source_sha256':'unpackaged','built_at':None}
     return dict(info, version=VERSION, mode='user', isolation='Подключения запускаются только по вашей команде.')
 
 
@@ -63,7 +63,8 @@ def main(argv=None):
     handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(threadName)s %(message)s'))
     logger = logging.getLogger('tracker20'); logger.setLevel(logging.INFO); logger.addHandler(handler)
     info = build_info()
-    logger.info('START version=%s commit=%s data=%s connections=stopped', info['version'], info['commit'], directory)
+    logger.info('START version=%s source=%s data=%s connections=stopped',
+                info['version'], info.get('source_sha256', 'unverified'), directory)
     sender = Sender(session, lambda: [session.call('settings')['values'].get('spoolman_url','')])
     from tracker_uid_forecast import SliceForecast
     import tempfile

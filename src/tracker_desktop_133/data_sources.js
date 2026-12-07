@@ -19,9 +19,18 @@
  function update(data){
   title.textContent=t('Источники данных','Data sources','Datenquellen','Джерела даних','Fuentes de datos');
   const m=data.monitor||{},age=Date.now()/1000-m.checked_at,live=m.connected&&age>=-5&&age<5;
+  const motion=data.motion_state, subscribed=motion==='subscribed', unavailable=['unavailable','web_interface'].includes(motion);
+  const streamText=subscribed
+   ?t('Поток расхода подключён','Usage stream subscribed','Verbrauchsdaten abonniert','Потік витрат підключено','Flujo de consumo conectado')
+   :unavailable
+    ?t('Автосписание недоступно','Automatic accounting unavailable','Automatische Buchung nicht verfügbar','Автоматичне списання недоступне','Registro automático no disponible')
+    :t('Проверяем поток расхода','Checking usage stream','Verbrauchsdaten werden geprüft','Перевіряємо потік витрат','Comprobando el flujo de consumo');
+  const streamHelp=motion==='web_interface'
+   ?t('Проверьте адрес Moonraker в настройках принтера. На штатном U1 порт Moonraker — 7125.','Check the Moonraker address in printer settings. Stock U1 uses port 7125.','Moonraker-Adresse in den Druckereinstellungen prüfen. Der Standard-U1 verwendet Port 7125.','Перевірте адресу Moonraker у налаштуваннях принтера. Штатний U1 використовує порт 7125.','Revise la dirección Moonraker en los ajustes de la impresora. El U1 de fábrica usa el puerto 7125.')
+   :t('Поток нужен для автоматического учёта расхода.','Automatic accounting requires this stream.','Dieser Datenstrom ist für die automatische Buchung erforderlich.','Потік потрібен для автоматичного обліку витрат.','El registro automático requiere este flujo.');
   set(0,t('Соединение','Connection','Verbindung','З’єднання','Conexión'),live?t('есть связь','connected','verbunden','є зв’язок','conectado'):m.state==='disabled'?t('остановлено','stopped','gestoppt','зупинено','detenido'):t('нет связи','offline','offline','немає зв’язку','sin conexión'),
-   live?t('Данные принтера получены','Printer data received','Druckerdaten empfangen','Дані принтера отримані','Datos de impresora recibidos'):t('Нет актуальных данных принтера','No current printer data','Keine aktuellen Druckerdaten','Немає актуальних даних принтера','Sin datos actuales de la impresora'),
-   t('Соединение с Moonraker. Оно не подтверждает чтение RFID или отправку расхода в Spoolman.','Moonraker connection. This does not confirm RFID reading or usage delivery to Spoolman.','Moonraker-Verbindung. Sie bestätigt weder RFID-Lesung noch Verbrauchsübertragung an Spoolman.','З’єднання з Moonraker. Воно не підтверджує читання RFID або передачу витрат до Spoolman.','Conexión Moonraker. No confirma lectura RFID ni envío de consumo a Spoolman.'),live?'ok':'neutral');
+   live&&motion&&motion!=='stopped'?streamText:live?t('Данные принтера получены','Printer data received','Druckerdaten empfangen','Дані принтера отримані','Datos de impresora recibidos'):t('Нет актуальных данных принтера','No current printer data','Keine aktuellen Druckerdaten','Немає актуальних даних принтера','Sin datos actuales de la impresora'),
+   live&&motion&&motion!=='stopped'?streamHelp:'',live?(unavailable?'warning':'ok'):'neutral');
   const printing=['printing','paused'].includes(m.state),head=live&&printing&&Number.isInteger(m.active_head)&&m.active_head>=0&&m.active_head<=3?m.active_head:null;
   set(1,t('Активная головка','Active toolhead','Aktiver Druckkopf','Активна голівка','Cabezal activo'),head===null?unknown():'T'+head,
    head===null?t('Не определена для печати','Not determined for a print','Für Druck nicht bestimmt','Не визначена для друку','Sin determinar para impresión'):m.state==='paused'?t('Выбрана · печать на паузе','Selected · print paused','Ausgewählt · Druck pausiert','Вибрана · друк на паузі','Seleccionado · impresión en pausa'):t('Выбрана принтером','Selected by printer','Vom Drucker ausgewählt','Вибрана принтером','Seleccionado por impresora'),

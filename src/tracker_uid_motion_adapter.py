@@ -8,6 +8,7 @@ import json
 import math
 from tracker_uid_accounting import job_key, mg
 from motion_allocation import provisional_allocation
+from tag_evidence import known_on_head
 
 
 class UidMotionAdapter:
@@ -107,14 +108,18 @@ class UidMotionAdapter:
                     or abs(math.fsum(h['net_mm'] for h in heads) - total) > .102):
                 raise ValueError('Motion differs from printer total')
             feed, tags = evidence['feed'], evidence['tags']
-            if feed.get('valid') is not True or tags.get('known') is not True:
-                raise ValueError('Feeder or tag evidence unavailable')
+            if feed.get('valid') is not True:
+                raise ValueError('Feeder evidence unavailable')
             for obj, field in ((feed, 'covered'), (feed, 'insertions'), (tags, 'unchanged')):
                 if not isinstance(obj.get(field), list) or len(obj[field]) != 4 or any(type(v) is not bool for v in obj[field]):
                     raise ValueError('Incomplete continuity evidence')
             for i, head in enumerate(heads):
-                if head['net_mm'] > 0 and (not feed['covered'][i] or feed['insertions'][i] or not tags['unchanged'][i]):
-                    raise ValueError('Spool continuity lost')
+                if head['net_mm'] <= 0:
+                    continue
+                if not known_on_head(tags, i):
+                    raise ValueError(f'Tag evidence unavailable on T{i}')
+                if not feed['covered'][i] or feed['insertions'][i] or not tags['unchanged'][i]:
+                    raise ValueError(f'Spool continuity lost on T{i}')
             # Existing estimator is read-only. Identity is supplied by the UID
             # service's start binding, never by legacy slot IDs at completion.
             allocation = provisional_allocation(heads, context['start'], context['start'], profile)

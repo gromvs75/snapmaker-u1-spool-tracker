@@ -17,15 +17,40 @@ from motion_analysis import HeadMotionSummary, MotionDataError
 from cancel_motion import CancellationMotionWindow
 from motion_allocation import provisional_allocation
 from feed_evidence import FeedEvidence
-from tag_evidence import TagEvidence
+from tag_evidence import TagEvidence, known_on_head
 from tool_mapping import validate_mapping, MappingError
 
 class StreamError(Exception):
     pass
 
 
+def subscribe_motion(ws):
+    """Subscribe read-only to status and the four physical extrusion queues."""
+    requests = [
+        {'id': 10, 'method': 'objects/subscribe', 'params': {'objects': {'print_stats': None, 'filament_detect': None, 'print_task_config': None, 'system_stats': None, 'filament_feed left': None, 'filament_feed right': None}, 'response_template': {'method': 'notify_tracker_status'}}}
+    ]
+    for i in range(4):
+        requests.append({'id': i + 1, 'method': 'motion_report/dump_trapq',
+                         'params': {'name': 'extruder' if i == 0 else f'extruder{i}',
+                                    'response_template': {'method': f'notify_tracker_head_{i}'}}})
+    for request in requests:
+        ws.send(json.dumps(request).encode('utf-8'))
+    return {request['id'] for request in requests}
+
+
+def accept_subscription(message, pending):
+    request_id = message.get('id')
+    if request_id not in pending:
+        return False
+    if 'error' in message or not isinstance(message.get('result'), dict):
+        raise StreamError(f'Subscription {request_id} failed')
+    pending.remove(request_id)
+    return True
+
+
 class MotionStreamRecorder:
-    def __init__(self, store, lifecycle, printer_id, channels=None):
+    def __init__(self, store, lifecycle, printer_id, channels=None, *, on_subscribed=None):
+        self.on_subscribed = on_subscribed
         self.lifecycle = lifecycle
         self.printer_id = printer_id
         self.channels = None if channels is None else tuple(channels)
@@ -63,16 +88,8 @@ class MotionStreamRecorder:
 
     def _capture_connected(self, ws, config):
         self._write('connecting', note='Experimental estimated accounting; uncertain jobs require review')
-        requests = [
-            {'id': 10, 'method': 'objects/subscribe', 'params': {'objects': {'print_stats': None, 'filament_detect': None, 'print_task_config': None, 'system_stats': None, 'filament_feed left': None, 'filament_feed right': None}, 'response_template': {'method': 'notify_tracker_status'}}}
-        ]
-        for i in range(4):
-            requests.append({'id': i + 1, 'method': 'motion_report/dump_trapq',
-                             'params': {'name': 'extruder' if i == 0 else f'extruder{i}',
-                                        'response_template': {'method': f'notify_tracker_head_{i}'}}})
-        for request in requests:
-            ws.send(json.dumps(request).encode('utf-8'))
-        pending = {1, 2, 3, 4, 10}
+        pending = subscribe_motion(ws)
+        subscription_deadline = time.monotonic() + 5
         last_check = 0
         summary = HeadMotionSummary()
         print_state = None
@@ -96,6 +113,8 @@ class MotionStreamRecorder:
         cancel_window = CancellationMotionWindow()
         terminal_activity = None
         start_ready = False
+        next_live_update = 0
+        last_live_update = None
         previous_attempt = 0
         previous_profile = getattr(self.store, '_motion_slicer_profile', None)
         start_profile_baseline = previous_profile
@@ -163,6 +182,31 @@ class MotionStreamRecorder:
                         allocation_error=allocation_error, started_mid_print=started_mid_print,
                         printer_comparison=comparison, feeder_evidence=feed.report(), tag_evidence=tags.report(feed.report()),
                         provisional=True, note=note)
+        def live_estimate():
+            if (not start_ready or started_mid_print or not summary.valid or counter_reset
+                    or mapping_changed or print_state not in ('printing', 'paused', 'error')):
+                return None
+            profile = current_profile()
+            if profile is None or any(m != profile['mapping'] for m in observed_mappings):
+                return None
+            feeder = feed.report()
+            tagged = tags.report(feeder)
+            if not feeder['valid']:
+                return None
+            try:
+                motion = provisional_allocation(summary.result(), spool_snapshot, spool_snapshot, profile)
+            except (ValueError, KeyError, TypeError):
+                return None
+            for row in motion:
+                i = row['head']
+                if (
+                    not feeder['covered'][i] or feeder['insertions'][i]
+                    or not known_on_head(tagged, i) or not tagged['unchanged'][i]
+                    or row['estimated_g'] is None
+                ):
+                    return None
+            return {str(row['head']): row['estimated_g'] for row in motion} if motion else None
+
         def terminal_snapshot(state):
             report = feed.report()
             return dict(state=state, filename=filename, profile=current_profile(),
@@ -198,7 +242,7 @@ class MotionStreamRecorder:
                     # Preserve observed feeder/placement continuity when the
                     # printer has no usable aggregate motion counter.
                     comparison = {'matches': False, 'printer_total_mm': None}
-                if cancelled and comparison.get('matches') is not True and time.monotonic() - completion_time < 30:
+                if comparison.get('matches') is not True and time.monotonic() - completion_time < 30:
                     # Do not persist immutable terminal evidence before delayed
                     # motion/status packets have had a chance to settle.
                     raise ValueError('Motion differs from printer total')
@@ -220,9 +264,10 @@ class MotionStreamRecorder:
                 if result['status'] == 'review':
                     raise ValueError(result['reason'])
                 return result['status'] in ('applied', 'duplicate')
-        import time
         while not self.stop_event.is_set():
             now = time.monotonic()
+            if pending and now >= subscription_deadline:
+                raise StreamError("Timed out waiting for motion subscriptions")
             if (not pending and estimated_start is not None and not start_ready
                     and print_state in ('printing', 'paused') and now - previous_attempt >= 1):
                 profile = getattr(self.store, '_motion_slicer_profile', None)
@@ -258,6 +303,12 @@ class MotionStreamRecorder:
                         if now - completion_time >= 30:
                             self._write('auto_accounting_review', reason=str(exc)[:200])
                             completion_time = None
+            if capture_id and now >= next_live_update and hasattr(self.lifecycle, 'live_usage'):
+                next_live_update = now + .5
+                update = (capture_id, live_estimate())
+                if update != last_live_update:
+                    self.lifecycle.live_usage(self.printer_id, capture_epoch, *update)
+                    last_live_update = update
             if now - last_check >= 3:
                 latest = self.store.read()['printer']
                 if not latest['enabled'] or (latest['host'], latest['port']) != (config['host'], config['port']):
@@ -272,10 +323,7 @@ class MotionStreamRecorder:
                 continue
             if not isinstance(message, dict):
                 raise StreamError('Invalid notification')
-            if message.get('id') in pending:
-                if 'error' in message or 'result' not in message:
-                    raise StreamError(f'Subscription {message["id"]} failed')
-                pending.remove(message['id'])
+            if accept_subscription(message, pending):
                 self._write('subscription', id=message['id'], result=message['result'])
                 if message['id'] == 10:
                     initial_status = message['result'].get('status', {})
@@ -293,8 +341,12 @@ class MotionStreamRecorder:
                             estimated_start = attachment_time - duration
                         spool_snapshot = self.store.read()
                 if not pending:
+                    if self.on_subscribed:
+                        self.on_subscribed()
                     self._write('subscribed', note='Subscriptions accepted; receipt of motion is not yet verified')
             method = message.get('method', '')
+            if method in ('notify_klippy_disconnected', 'notify_klippy_shutdown'):
+                raise StreamError('Klipper disconnected')
             if method == 'notify_tracker_status' or method in {f'notify_tracker_head_{i}' for i in range(4)}:
                 self._write('event', method=method, params=message.get('params'))
                 params = message.get('params')

@@ -1,4 +1,4 @@
-.graphite .slot-select-wrap select[hidden]{display:none!important}
+.graphite select.spool-picker-native[hidden]{display:none!important}
 .graphite .spool-picker-trigger{display:flex;align-items:center;gap:9px;width:100%;min-height:36px;text-align:left;font-size:12px;background:#181c22;border-color:var(--border);padding:7px 10px}
 .spool-picker-trigger .spool-picker-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .spool-picker-arrow{flex:none;color:var(--muted)}

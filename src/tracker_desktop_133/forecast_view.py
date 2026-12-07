@@ -112,8 +112,7 @@ SCRIPT = r"""
    if (changed) { selected = next.latest; revision = next.revision; setView('overview'); }
    const nextSignature = JSON.stringify([next, currentLang]);
    if (nextSignature !== signature) { signature = nextSignature; render(); }
-   const missingFolder = {ru:'Каталог нарезки пока не найден.',en:'Slicing folder not found yet.',de:'Slicing-Ordner noch nicht gefunden.',uk:'Каталог нарізання ще не знайдено.',es:'Aún no se ha encontrado la carpeta de laminado.'};
-   $('error').textContent = next.error === 'Каталог нарезки пока не найден.' ? (missingFolder[currentLang] || missingFolder.en) : (next.error || '');
+   $('error').textContent = next.error || '';
   } catch (e) { $('error').textContent = tr().error; }
  };
  refreshSliceForecast(); setInterval(refreshSliceForecast, 500);

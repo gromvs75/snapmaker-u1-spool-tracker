@@ -34,7 +34,8 @@
   if(!b){b=node('span',undefined,'provenance-badge');parent.append(b)}
   const n=value.seconds;
   const duration=n===null?'—':n<60?Math.floor(n)+t('с','s','s','с','s'):n<3600?Math.floor(n/60)+t('м','m','m','хв','m'):n<86400?Math.floor(n/3600)+t('ч','h','h','г','h'):Math.floor(n/86400)+t('д','d','T','д','d');
-  b.dataset.provenance=value.kind;b.textContent=labels()[value.kind]+' · '+duration;
+  const caption=value.kind==='manual'&&value.source==='library'?t('Назначена вручную','Assigned manually','Manuell zugewiesen','Призначена вручну','Asignada manualmente'):labels()[value.kind];
+  b.dataset.provenance=value.kind;b.textContent=caption+(n===null?'':' · '+duration);
   b.title=sources()[value.source]+'. '+(n===null?t('Время изменения не записано','Change time not recorded','Änderungszeit nicht erfasst','Час зміни не записаний','Hora del cambio no registrada'):t('Возраст данных: ','Data age: ','Datenalter: ','Вік даних: ','Antigüedad: ')+duration);
   b.setAttribute('aria-label',b.textContent+'. '+b.title);
  }

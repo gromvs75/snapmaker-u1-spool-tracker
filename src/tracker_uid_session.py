@@ -97,17 +97,21 @@ class Session:
                 except MoonrakerError as exc:raise ValueError(str(exc)) from exc
                 return dict(heads=heads)
             if operation=='test_printer':
-                from tracker_uid_collectors import ReadOnlyMoonraker
+                from tracker_uid_collectors import ReadOnlyMoonraker, probe_motion
                 p=validate_printers([dict(id='probe',name='Probe',url=kwargs['url'])])[0]
                 if self.allowed_urls is not None and p['url'] not in self.allowed_urls:
                     raise ValueError('Этот адрес не разрешён на изолированном стенде.')
                 client=ReadOnlyMoonraker(p['url'])
                 status=client.status()
                 objects=client.read('/printer/objects/list').get('objects',[])
-                return dict(state=status['print_stats']['state'],uid_available='tracker_uid' in objects)
+                return dict(state=status['print_stats']['state'],uid_available='tracker_uid' in objects,
+                            motion_state=probe_motion(p['url']))
             if operation=='desktop_snapshot':
                 result=self.owner.call(operation,*args,**kwargs)
                 result['printer']['enabled']=self.connected
+                worker = next((w for w in self.workers
+                               if getattr(w, 'printer_id', None) == result['selected_printer']), None)
+                result['motion_state'] = getattr(worker, 'motion_state', 'stopped')
                 if not self.connected:
                     result['monitor'].update(connected=False,state='disabled',filename='',active_head=None,checked_at=0)
                 elif not result['monitor']['connected']:

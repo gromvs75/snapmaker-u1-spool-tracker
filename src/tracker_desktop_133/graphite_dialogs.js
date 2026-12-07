@@ -93,15 +93,8 @@
  create.append(label(node('h3'),'Создать копию','Create backup','Sicherung erstellen','Створити копію','Crear copia'),el('backup-help'),el('backup-export'));
  restore.append(label(node('h3'),'Восстановление','Restore','Wiederherstellen','Відновлення','Restaurar'),label(node('p',undefined,'subtitle'),'Копии 2.0 и импорт 1.3.3. Перед заменой сохраняется копия текущей базы.','2.0 backups and 1.3.3 import. The current database is backed up before replacement.','Sicherungen 2.0 und Import 1.3.3. Vor dem Ersetzen wird die aktuelle Datenbank gesichert.','Копії 2.0 та імпорт 1.3.3. Перед заміною зберігається копія поточної бази.','Copias 2.0 e importación 1.3.3. Se guarda la base actual antes de reemplazarla.'),el('backup-import'));
  backupPage.append(create,restore,el('backup-availability'));
- // A keyboard-accessible language dialog uses the same persisted language control.
- const picker=el('lang-picker'),languages=node('dialog');languages.id='graphite-language-dialog';document.body.append(languages);
- function openLanguages(){
-  const list=node('div',undefined,'gd-language-list');
-  for(const option of picker.options){const row=node('label'),radio=node('input');radio.type='radio';radio.name='graphite-language';radio.value=option.value;radio.checked=option.selected;row.append(node('span',option.textContent),radio);list.append(row)}
-  const save=button(t('Сохранить выбор','Save selection','Auswahl speichern','Зберегти вибір','Guardar selección'),()=>{picker.value=list.querySelector('input:checked').value;languages.close();picker.dispatchEvent(new Event('change',{bubbles:true}))},'gd-primary');save.id='graphite-language-save';
-  frame(languages,node('h2',t('Язык интерфейса','Interface language','Sprache der Oberfläche','Мова інтерфейсу','Idioma de la interfaz')),[list],[cancel(languages),save]);languages.showModal();list.querySelector('input:checked').focus();
- }
- picker.addEventListener('mousedown',e=>{e.preventDefault();openLanguages()});picker.addEventListener('keydown',e=>{if(['Enter',' ','ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();openLanguages()}});
+ bindings.push(()=>el('lang-picker').setAttribute('aria-label',
+  t('Язык интерфейса','Interface language','Sprache der Oberfläche','Мова інтерфейсу','Idioma de la interfaz')));
  const paletteRender=renderNewColorPicker;
  renderNewColorPicker=()=>{paletteRender();const c=el('new-color').value;el('new-color-title').textContent=t('Цвет катушки: ','Spool color: ','Spulenfarbe: ','Колір котушки: ','Color de bobina: ')+(c||t('не выбран','not set','nicht gewählt','не вибрано','sin seleccionar'));el('new-color-grid').querySelector('.color-clear').textContent=t('Убрать цвет','Clear color','Farbe entfernen','Прибрати колір','Quitar color')};
  const localizeAdd=()=>{submit.textContent=head.hidden?t('Добавить катушку','Add spool','Spule hinzufügen','Додати котушку','Añadir bobina'):t('Добавить и назначить','Add and assign','Hinzufügen und zuweisen','Додати й призначити','Añadir y asignar');head.querySelector('span').textContent=t('Назначить на головку','Assign to toolhead','Druckkopf zuweisen','Призначити голівці','Asignar al cabezal');renderNewColorPicker()};

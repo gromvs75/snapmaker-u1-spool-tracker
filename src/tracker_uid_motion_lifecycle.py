@@ -18,6 +18,7 @@ class MotionLifecycle:
         self.db = adapter.db
         self.session = uuid.uuid4().hex
         self.forecast_observations = {}
+        self.live_estimates = {}
         self.recovery = Recovery(self.db)
         from tracker_uid_replacements import Replacements
         self.replacements = Replacements(self.db)
@@ -135,6 +136,12 @@ class MotionLifecycle:
             self.print_state.observe(row['key'],status)
             self.replacements.observe(row['key'],status,self.adapter.service.fleet.snapshot())
 
+    def live_usage(self, printer_id, epoch, capture_id, estimates):
+        if estimates is None:
+            self.live_estimates.pop(printer_id, None)
+        else:
+            self.live_estimates[printer_id] = (self.adapter.source(epoch, capture_id), estimates)
+
     def pending_print_usage(self, printer_id, monitor, heads):
         """Estimated usage still to be booked by spool, or None if uncertain."""
         spools = {head['channel']: head['spool']['spool_id'] for head in heads if head['spool']}
@@ -158,7 +165,7 @@ class MotionLifecycle:
         if not observation:
             return None if active else {}
         history_key, checked_at, filename, status = observation
-        job = self.db.execute("""SELECT j.job_key,j.state,j.mapping_valid,p.profile,p.quarantined
+        job = self.db.execute("""SELECT c.source,j.job_key,j.state,j.mapping_valid,p.profile,p.quarantined
             FROM uid_motion_captures c JOIN uid_jobs j ON j.job_key=c.key
             LEFT JOIN uid_recovery_profiles p USING(history_key)
             WHERE c.printer_id=? AND c.history_key=?""", (printer_id, history_key)).fetchone()
@@ -212,13 +219,23 @@ class MotionLifecycle:
                 return None
             rows[channel] = dict(spool_id=tool['spool_id'], planned_g=grams,
                                  pending_mg=max(0, mg(grams) - tool['used_mg']))
+        observation = self.live_estimates.get(printer_id)
+        if active and observation and observation[0] == job['source']:
+            estimates = observation[1]
+            if estimates.keys() <= rows.keys() and all(tools[ch]['used_mg'] == 0 for ch in rows):
+                for channel, row in rows.items():
+                    row['live_g'] = estimates.get(channel, 0)
         return rows or None
 
     def recovery_terminal(self, printer_id, history, status, digest):
         self.history(printer_id,[history])
         hk=job_key(printer_id,history['job_id'],str(float(history['start_time'])))
-        row=self.db.execute('SELECT key FROM uid_motion_captures WHERE history_key=?',(hk,)).fetchone()
+        row=self.db.execute('SELECT key,session FROM uid_motion_captures WHERE history_key=?',(hk,)).fetchone()
         if row is None:return {'status':'review','reason':'No observed start'}
+        # Explicit manual review owns this history-only job. Background recovery
+        # must not append a synthetic failure and invalidate an open form.
+        if row['session']=='manual_history':
+            return {'status':'held_manual_history'}
         try:
             return self.recovery.calculate(row['key'],status,digest,self.adapter.service.accounting,self.adapter.service.fleet.snapshot())
         except (ValueError,KeyError,TypeError,IndexError) as exc:
@@ -228,6 +245,7 @@ class MotionLifecycle:
         return self.recovery.preview(key,layer)
 
     def disconnected(self, printer_id, reason='Motion connection lost'):
+        self.live_estimates.pop(printer_id, None)
         self.replacements.gap(printer_id)
         self.adapter.observation_gap(printer_id, reason)
 

@@ -21,7 +21,7 @@
  const base=renderHistory;
  const dialog=document.createElement('dialog');dialog.id='uid-history-dialog';dialog.className='inventory-dialog';document.body.append(dialog);
  let busy=false;
- const historyButton=(caption,callback)=>{const b=node('button',caption,'uid-history-secondary');b.type='button';b.onclick=async()=>{if(busy)return;busy=true;const buttons=[...dialog.querySelectorAll('button:not(:disabled)')];buttons.forEach(b=>b.disabled=true);try{await callback()}catch(e){let error=dialog.querySelector('#uid-history-error');if(!error){error=node('p',undefined,'gd-notice');error.id='uid-history-error';error.setAttribute('role','alert');(dialog.querySelector('.gd-body')||dialog).append(error)}error.textContent=e.message}finally{busy=false;buttons.forEach(b=>b.disabled=false)}};return b};
+ const historyButton=(caption,callback)=>{const b=node('button',caption,'uid-history-secondary');b.type='button';b.onclick=async()=>{if(busy)return;busy=true;const buttons=[...dialog.querySelectorAll('button:not(:disabled)')];buttons.forEach(b=>b.disabled=true);try{await callback()}catch(e){let error=dialog.querySelector('#uid-history-error');if(!error){error=node('p',undefined,'gd-notice');error.id='uid-history-error';error.setAttribute('role','alert');(dialog.querySelector('.gd-body')||dialog).append(error)}error.textContent=e.message;if(dialog.open)error.scrollIntoView({block:'nearest'})}finally{busy=false;buttons.forEach(b=>b.disabled=false)}};return b};
  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
  const deliveryCaption=state=>window.desktopDeliveryCaption?.(state)||state;
  const labels={
@@ -199,13 +199,16 @@
    const rows=manual?manual.selections():inputs;
    if(!canSubmit(rows))throw Error(text('Проверьте значения и подтвердите расход.','Check amounts and confirm usage.','Mengen und Bestätigung prüfen.','Перевірте значення й підтвердження.','Revise las cantidades y la confirmación.'));
    const payload={job_key:d.job.job_key,action:'account',expected_revision:d.revision,request_id:request,confirmed:true,completed:true,note:note.value,allocations_mg:Object.fromEntries(rows.map(([s,i])=>[s.spool_id,Math.round(Number(i.value)*1000)]))};
+   const send=rows.some(([s])=>linked(s)&&payload.allocations_mg[s.spool_id]>0);
    const encoded=JSON.stringify(payload);if(submitted&&submitted!==encoded)throw Error(text('Запрос уже отправлен. Повторите без изменений или откройте задание заново.','Request already sent. Retry unchanged or reopen the job.'));
    submitted=encoded;
    if(manual){manual.container.inert=true;note.disabled=true;ack.disabled=true}
    try{
-    await api('/api/history_decide',payload);
-    if(!rows.some(([s])=>linked(s))){dialog.close();await loadData();return}
+    if(!send)dialog.close();
+    try{await api('/api/history_decide',payload)}
+    catch(error){if(!send&&!dialog.open)dialog.showModal();throw error}
     await loadData();
+    if(!send)return;
     const result=await detail(d.job.job_key);
     if(result.remote_operations.length)await deliveryStep(d.job.job_key,desktopFormData||data);else dialog.close();
    }finally{

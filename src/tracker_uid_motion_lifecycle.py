@@ -209,13 +209,14 @@ class MotionLifecycle:
             return None
         tools = {row['channel']: row for row in self.db.execute(
             'SELECT channel,spool_id,used_mg FROM uid_job_tools WHERE job_key=?', (job['job_key'],))}
+        invalidated = self.adapter.service.accounting.invalidated_channels(job['job_key'])
         rows = {}
         for channel, grams in enumerate(planned):
             if grams <= 0:
                 continue
             channel = str(channel)
             tool = tools.get(channel)
-            if tool is None or spools.get(channel) != tool['spool_id']:
+            if channel in invalidated or tool is None or spools.get(channel) != tool['spool_id']:
                 return None
             rows[channel] = dict(spool_id=tool['spool_id'], planned_g=grams,
                                  pending_mg=max(0, mg(grams) - tool['used_mg']))

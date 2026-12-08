@@ -89,7 +89,7 @@
  frame(counters,countersTitle,[content],[label(cancel(counters),'Закрыть','Close','Schließen','Закрити','Cerrar'),refresh]);
  new MutationObserver(()=>{if(content.children.length&&!counters.open)counters.showModal()}).observe(content,{childList:true});
  // Backup page has two clear tasks, preserving the existing export/import owners.
- const backupPage=el('backup-title').closest('.card'),create=node('section',undefined,'gd-section gd-create-backup'),restore=node('section',undefined,'gd-section');
+ const backupPage=el('backup-title').closest('.card'),create=node('section',undefined,'gd-section gd-backup-card'),restore=node('section',undefined,'gd-section gd-backup-card');
  create.append(label(node('h3'),'Создать копию','Create backup','Sicherung erstellen','Створити копію','Crear copia'),el('backup-help'),el('backup-export'));
  restore.append(label(node('h3'),'Восстановление','Restore','Wiederherstellen','Відновлення','Restaurar'),label(node('p',undefined,'subtitle'),'Копии 2.0 и импорт 1.3.3. Перед заменой сохраняется копия текущей базы.','2.0 backups and 1.3.3 import. The current database is backed up before replacement.','Sicherungen 2.0 und Import 1.3.3. Vor dem Ersetzen wird die aktuelle Datenbank gesichert.','Копії 2.0 та імпорт 1.3.3. Перед заміною зберігається копія поточної бази.','Copias 2.0 e importación 1.3.3. Se guarda la base actual antes de reemplazarla.'),el('backup-import'));
  backupPage.append(create,restore,el('backup-availability'));

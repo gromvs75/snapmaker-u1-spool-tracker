@@ -24,6 +24,7 @@ body.graphite{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system
 .graphite #desktop-printer-picker{flex:0 1 210px!important;width:auto;background:transparent;border-color:transparent;padding:5px 8px;min-height:32px}
 .graphite #desktop-printer-context button{background:transparent;border-color:transparent;padding:6px 10px;min-height:32px;font-size:12px}
 .graphite #desktop-printer-context .subtitle{font-size:12px;margin:0}
+.graphite #desktop-printer-connection[data-connected=true]{color:var(--success,#86d5b3)}
 .graphite #desktop-tags-open{margin-left:auto!important}
 .graphite h2{font-size:22px;font-weight:600;letter-spacing:-.35px;color:var(--text);text-transform:none}
 .graphite h3{font-size:15px;font-weight:600;color:var(--text)}
@@ -411,7 +412,7 @@ body.graphite{padding:0;margin:0}
 .graphite .gd-section{max-width:720px;border-top:1px solid var(--border);padding:20px 0;display:grid;gap:14px}
 .graphite .gd-section h3,.graphite .gd-section p{margin:0}
 .graphite .gd-section>button{justify-self:start}
-.graphite .gd-section.gd-create-backup{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:20px;margin:24px 0}
+.graphite .gd-section.gd-backup-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:20px;margin:24px 0}
 .graphite #settings-account-title{margin-bottom:24px}
 .graphite .guard-control{display:grid;gap:8px;max-width:720px}
 .graphite .guard-control select{width:100%;min-height:38px}

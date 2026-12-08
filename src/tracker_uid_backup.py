@@ -12,7 +12,8 @@ MAX_BACKUP = 32 * 1024 * 1024
 RECOVERY_ADDITIONS = {'uid_discovered_spools', 'uid_head_bindings', 'manual_placement_times', 'uid_printer_history', 'uid_recovery_profiles', 'uid_recovery_receipts',
                      'uid_replacement_state', 'uid_replacement_events', 'uid_print_state', 'uid_history_capture_links',
                      'uid_recovery_decisions', 'uid_history_decisions', 'uid_export_plans', 'uid_inventory_edits', 'uid_start_checks',
-                     'uid_rfid_rolls', 'uid_rfid_aliases', 'uid_rfid_creations', 'uid_rfid_roll_keys'}
+                     'uid_rfid_rolls', 'uid_rfid_aliases', 'uid_rfid_creations', 'uid_rfid_roll_keys',
+                     'uid_job_invalidated_channels'}
 
 
 def migrate_copy(db, live):

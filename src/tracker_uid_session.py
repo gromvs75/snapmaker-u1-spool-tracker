@@ -3,7 +3,6 @@
 Caller supplies data directory and optional collector factory. Never discovers
 installed configuration. Restores never auto-connect or enable remote delivery.
 """
-import copy
 import json
 from pathlib import Path
 import threading
@@ -17,9 +16,17 @@ from tracker_uid_migration import atomic
 class ManagedFleet:
     def __init__(self):
         self.lock=threading.Lock();self.fleet=None;self.printers=[]
+        self.added_fleets=[]
     def snapshot(self):
-        with self.lock: fleet=self.fleet;printers=copy.deepcopy(self.printers)
-        if fleet:return fleet.snapshot()
+        with self.lock:
+            fleet=self.fleet
+            added=tuple(self.added_fleets)
+            printers=self.printers
+        if fleet:
+            result=fleet.snapshot()
+            for other in added:
+                result.update(other.snapshot())
+            return result
         return {p['id']:dict(printer_id=p['id'],name=p['name'],state='stopped',channels={str(i):dict(state='unknown',uid=None) for i in range(4)}) for p in printers}
 
 
@@ -39,9 +46,15 @@ class Session:
         # Do not close/replace the owner until every producer has acknowledged stop.
         for worker in self.workers:worker.stop()
         self.workers=[]
-        with self.fleet.lock:fleet=self.fleet.fleet
+        with self.fleet.lock:
+            fleet=self.fleet.fleet
+            added=tuple(self.fleet.added_fleets)
+        for other in added:
+            other.stop()
         if fleet:fleet.stop()
-        with self.fleet.lock:self.fleet.fleet=None
+        with self.fleet.lock:
+            self.fleet.fleet=None
+            self.fleet.added_fleets.clear()
         self.connected=False
         for p in self.fleet.printers:
             self.owner.call('disconnected',p['id'],'Connections stopped')
@@ -72,8 +85,60 @@ class Session:
         except BaseException:
             self._stop();raise
         return {'connected':True}
+
+    def _add_printer(self, printer, guard_mode, expected_revision):
+        settings = self.owner.call('settings')
+        if settings['revision'] != expected_revision:
+            raise ValueError('Настройки изменились. Обновите экран.')
+        if guard_mode not in ('off', 'warn', 'strict'):
+            raise ValueError('Invalid guard mode')
+        old = settings['values']
+        printers = validate_printers(old.get('printers', []) + [printer])
+        added = printers[-1]
+        if self.allowed_urls is not None and added['url'] not in self.allowed_urls:
+            raise ValueError('Этот адрес не разрешён на изолированном стенде.')
+        pid = added['id']
+        values = {
+            'printers': printers,
+            'printer_names': {**old.get('printer_names', {}), pid: added['name']},
+            'selected_printer': pid,
+            'guard_modes': {**old.get('guard_modes', {}), pid: guard_mode},
+        }
+        if not self.connected:
+            result = self.owner.call('save_settings', values=values, expected_revision=expected_revision)
+            self._load()
+            return result
+
+        # Keep each new connection separate until its startup and settings save
+        # succeed. In-flight captures keep their original connection and worker.
+        fleet = self.fleet_factory([PrinterEndpoint(pid, added['name'], added['url'])])
+        worker = None
+        try:
+            fleet.start()
+            if self.worker_factory:
+                worker = self.worker_factory(self.owner, added, self.directory)
+                worker.start()
+            result = self.owner.call('save_settings', values=values, expected_revision=expected_revision)
+        except BaseException:
+            try:
+                if worker:
+                    worker.stop()
+            finally:
+                fleet.stop()
+                self.owner.call('disconnected', pid, 'Printer addition failed')
+                self.owner.call('monitor_clear', pid)
+            raise
+        with self.fleet.lock:
+            self.fleet.printers = printers
+            self.fleet.added_fleets.append(fleet)
+        if worker:
+            self.workers.append(worker)
+        return result
+
     def call(self, operation, *args, **kwargs):
         with self.lock:
+            if operation=='add_printer':
+                return self._add_printer(*args, **kwargs)
             if operation=='guard_action':
                 if not self.connected:raise ValueError('Подключения остановлены.')
                 from tracker_uid_collectors import ReadOnlyMoonraker

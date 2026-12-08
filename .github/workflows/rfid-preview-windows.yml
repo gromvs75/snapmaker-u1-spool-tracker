@@ -1,7 +1,7 @@
 name: Tracker Release Windows x64
 on:
   push:
-    branches: ['rfid-preview-build-20261203']
+    branches: ['release/2.2.3']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,24 +21,39 @@ jobs:
           python-version: '3.11.9'
           architecture: x64
       - name: Install build and native acceptance dependencies
-        run: python -m pip install -r requirements/rfid-preview-build.txt aiohttp==3.11.18 pywinauto==0.6.9
+        run: python -m pip install -r requirements-build.txt aiohttp==3.11.18 pywinauto==0.6.9
+      - name: Stage the published source manifest
+        shell: python
+        run: |
+          import json, pathlib, shutil
+          manifest = pathlib.Path('SOURCE-MANIFEST.json')
+          files = json.loads(manifest.read_text(encoding='utf-8'))['files']
+          stage = pathlib.Path('output/release-source')
+          for name in [*files, str(manifest)]:
+              output = stage / name
+              output.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(name, output)
       - name: Verify source hashes and RFID backup migration
         run: |
           New-Item -ItemType Directory -Force output/verification | Out-Null
-          python -B dev/labs/rfid_delivery/verify_staged.py --root . --manifest dev/labs/rfid_delivery/SOURCE-MANIFEST.json > output/verification/source-checks.json
+          python -B output/release-source/verify_staged.py > output/verification/source-checks.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: RFID Spoolman link and HTTP delivery regression
         env:
           TRACKER_RELEASE_SRC: src
         run: python -m pytest -q tests/test_release_rfid_spoolman.py --junitxml=output/verification/rfid-spoolman.xml
+      - name: Manual spool and live printer addition regression
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q tests/test_uid_motion_adapter.py tests/test_uid_live_add.py --junitxml=output/verification/uid-accounting.xml
       - name: Build Windows x64 EXE
-        run: python -m PyInstaller --clean --noconfirm --distpath output/native-dist --workpath output/native-build packaging/TrackerRfidPreview.spec
+        run: python -m PyInstaller --clean --noconfirm --distpath output/native-dist --workpath output/native-build output/release-source/packaging/TrackerRfidPreview.spec
       - name: Package complete application and extract exact ZIP for testing
         shell: python
         run: |
           import hashlib, json, os, pathlib, shutil, zipfile
           out = pathlib.Path('output/release'); out.mkdir(parents=True)
-          manifest = json.loads(pathlib.Path('dev/labs/rfid_delivery/SOURCE-MANIFEST.json').read_text())
+          manifest = json.loads(pathlib.Path('SOURCE-MANIFEST.json').read_text(encoding='utf-8'))
           version = manifest['version']
           app_name = manifest.get('application_name','Snapmaker-Tracker-RFID-Preview')
           name = 'Snapmaker-Tracker-'+version+'-Windows-x64'
@@ -46,7 +61,8 @@ jobs:
           app = stage/app_name
           shutil.copytree(pathlib.Path('output/native-dist')/app_name, app)
           for file in ('README.md','LICENSE'): shutil.copy2(file, stage/file)
-          shutil.copytree('docs/licenses', stage/'licenses')
+          shutil.copytree('licenses', stage/'licenses')
+          shutil.copy2('docs/releases/2.2.3.md', stage/'RELEASE-NOTES.md')
           archive = pathlib.Path(shutil.make_archive(str(out/name), 'zip', stage.parent, stage.name))
           (out/(archive.name+'.sha256')).write_text(hashlib.sha256(archive.read_bytes()).hexdigest()+'  '+archive.name+'\n')
           with zipfile.ZipFile(archive) as z:
@@ -72,9 +88,12 @@ jobs:
           assert native['success'] and native['native_windows_tray_verified']
           assert rfid['passed'] and rfid['restart_preserves_id_and_used_balance']
           exe=pathlib.Path(os.environ['TRACKER_TEST_EXE'])
-          version=json.loads(pathlib.Path('dev/labs/rfid_delivery/SOURCE-MANIFEST.json').read_text())['version']
+          stamp=json.loads((exe.parent/'_internal'/'tracker_build.json').read_text(encoding='utf-8'))
+          version=json.loads(pathlib.Path('SOURCE-MANIFEST.json').read_text(encoding='utf-8'))['version']
+          assert stamp['version']==version
           report=dict(version=version,platform='Windows x64',commit=os.environ['GITHUB_SHA'],
-              executable_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),native_window_and_tray_verified=True,
+              executable_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+              source_sha256=stamp['source_sha256'],native_window_and_tray_verified=True,
               real_printer_used=False,installed_profile_used=False,published_release=False,
               workflow_run=os.environ['GITHUB_SERVER_URL']+'/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID'],
               checks=dict(shell=shell,native=native,rfid=rfid))

@@ -68,6 +68,10 @@ class UidAccounting:
                 job_key TEXT NOT NULL REFERENCES uid_jobs(job_key), channel TEXT NOT NULL,
                 spool_id TEXT NOT NULL REFERENCES uid_spools(spool_id), uid TEXT NOT NULL,
                 used_mg INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job_key,channel));
+            CREATE TABLE IF NOT EXISTS uid_job_invalidated_channels (
+                job_key TEXT NOT NULL, channel TEXT NOT NULL,
+                PRIMARY KEY(job_key,channel),
+                FOREIGN KEY(job_key,channel) REFERENCES uid_job_tools(job_key,channel));
             CREATE TABLE IF NOT EXISTS uid_usage_events (
                 job_key TEXT NOT NULL REFERENCES uid_jobs(job_key), sequence INTEGER NOT NULL,
                 payload TEXT NOT NULL, PRIMARY KEY(job_key,sequence));
@@ -130,16 +134,16 @@ class UidAccounting:
                 token = json.dumps([snapshot.get(k) for k in ('client_session','generation','epoch')])
                 saved = self.db.execute('SELECT token FROM uid_job_connections WHERE job_key=?',(j['job_key'],)).fetchone()
                 connection_changed = saved is None or saved[0] != token
-                # A stock printer's manual placement is monitored by its own
-                # continuous motion/feed stream. A separate capability poll
-                # losing contact is not a spool change on that stream.
                 motion_observed = False
                 if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='uid_motion_starts'").fetchone():
                     motion = self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?',(j['job_key'],)).fetchone()
                     if motion:
                         context = json.loads(motion[0])
-                        motion_observed = context.get('stock_motion_observed') is True and context.get('source')==j['source']
-                for t in self.db.execute('SELECT * FROM uid_job_tools WHERE job_key=?',(j['job_key'],)):
+                        motion_observed = (
+                            context.get('motion_start_observed', context.get('stock_motion_observed')) is True
+                            and context.get('source') == j['source'])
+                tools = self.db.execute('SELECT * FROM uid_job_tools WHERE job_key=?', (j['job_key'],)).fetchall()
+                for t in tools:
                     obs = snapshot.get('channels', {}).get(t['channel'], {})
                     # Age alone does not rebind an already running job. A real
                     # disappearance/change or connection gap invalidates continuity.
@@ -150,14 +154,26 @@ class UidAccounting:
                     if manual:
                         assignment=self.db.execute('SELECT * FROM manual_assignments WHERE printer_id=? AND channel=?',(j['printer_id'],t['channel'])).fetchone()
                         invalid=(connection_changed or not manual_available(snapshot) or assignment is None or not assignment['confirmed'] or assignment['version']!=manual[0] or assignment['spool_id']!=t['spool_id'])
+                        # The motion stream independently monitors a saved
+                        # manual placement. An RFID socket gap is not a swap.
                         if motion_observed and assignment and assignment['token']==self.catalog.SAVED_PLACEMENT:
                             invalid=(assignment['version']!=manual[0] or assignment['spool_id']!=t['spool_id']
                                      or self.catalog.archived(t['spool_id'])
                                      or snapshot.get('state')=='invalid_data'
                                      or obs.get('state') in ('present','conflict'))
                     if invalid:
-                        self.db.execute('UPDATE uid_jobs SET mapping_valid=0 WHERE job_key=?',(j['job_key'],))
+                        if motion_observed and len(tools) > 1:
+                            # All candidate heads are reserved at start. Terminal
+                            # motion determines which of them actually fed.
+                            self.db.execute('INSERT OR IGNORE INTO uid_job_invalidated_channels VALUES(?,?)',
+                                            (j['job_key'], t['channel']))
+                        else:
+                            self.db.execute('UPDATE uid_jobs SET mapping_valid=0 WHERE job_key=?',(j['job_key'],))
         return locations
+
+    def invalidated_channels(self, key):
+        return {r[0] for r in self.db.execute(
+            'SELECT channel FROM uid_job_invalidated_channels WHERE job_key=?', (key,))}
 
     def assign_manual(self, printer_id, channel, spool_id, fleet, *, confirmed=False, expected_version=None):
         if confirmed is not True or not isinstance(printer_id,str) or not printer_id or channel not in ('0','1','2','3'):
@@ -398,7 +414,14 @@ class UidAccounting:
             if basis=='calculated_history':
                 if not recovered:raise AccountingConflict('Recovery validation required')
                 recovery_validator(j,tools)
-            if not j['mapping_valid'] and any(deltas.values()) and not recovered:raise AccountingConflict('Spool continuity lost; review additional consumption')
+            invalidated = self.invalidated_channels(key)
+            globally_invalid = not j['mapping_valid'] and not recovered
+            for tool in tools:
+                if totals_mg[tool['channel']] == tool['used_mg']:
+                    continue
+                channel_invalid = tool['channel'] in invalidated and (not recovered or not tool['uid'])
+                if globally_invalid or channel_invalid:
+                    raise AccountingConflict('Spool continuity lost; review additional consumption')
             for sid,amount in deltas.items():
                 cur=self.db.execute('UPDATE uid_spools SET remaining_mg=remaining_mg-? WHERE spool_id=? AND remaining_mg>=?',(amount,sid,amount))
                 if cur.rowcount!=1:raise AccountingConflict('Insufficient spool balance')

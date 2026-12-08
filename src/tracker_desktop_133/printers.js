@@ -2,7 +2,7 @@
 (()=>{
  const text=(ru,en,de,uk,es)=>({ru,en,de,uk,es}[currentLang]||en);
  const row=node('div');row.id='desktop-printer-context';row.style.cssText='display:flex;align-items:center;gap:12px;margin:-8px 0 24px;flex-wrap:wrap';
- const label=node('label'),picker=node('select'),status=node('span');picker.id='desktop-printer-picker';picker.style.cssText='flex:0 1 320px;max-width:100%;min-width:0';label.htmlFor=picker.id;status.className='subtitle';
+ const label=node('label'),picker=node('select'),status=node('span');picker.id='desktop-printer-picker';picker.style.cssText='flex:0 1 320px;max-width:100%;min-width:0';label.htmlFor=picker.id;status.className='subtitle';status.id='desktop-printer-connection';status.setAttribute('role','status');
  row.append(label,picker,status);document.querySelector('.header-bar').after(row);
  const base=window.desktopInventoryLoaded;
  window.desktopInventoryLoaded=data=>{
@@ -14,9 +14,11 @@
   window.desktopPrinterConnection(data);
  };
  window.desktopPrinterConnection=data=>{
-  status.textContent=data.monitor.connected?
-   text('Есть связь','Connected','Verbunden','Є зв’язок','Conectada'):
+  status.dataset.connected=data.monitor.connected?'true':'false';
+  const caption=data.monitor.connected?
+   text('Подключён','Connected','Verbunden','Підключено','Conectada'):
    data.monitor.state==='disabled'?text('Подключения остановлены','Connections stopped','Verbindungen gestoppt','Підключення зупинені','Conexiones detenidas'):text('Нет связи с принтером','Printer offline','Drucker offline','Немає зв’язку з принтером','Impresora sin conexión');
+  if(status.textContent!==caption)status.textContent=caption;
  };
  picker.onchange=()=>act(async()=>{
   const selected=picker.value;picker.disabled=true;

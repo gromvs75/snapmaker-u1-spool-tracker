@@ -37,7 +37,7 @@ class UidMotionAdapter:
         """Explicit observed start, never called retrospectively from history replay.
 
         channels includes every physical head allowed to feed during this capture,
-        including replacement heads. All must have a confirmed UID at start.
+        including replacement heads. Each must have a confirmed spool at start.
         """
         if observed is not True or history.get('status') != 'in_progress':
             key = job_key(printer_id, history['job_id'], str(history['start_time']))
@@ -52,11 +52,9 @@ class UidMotionAdapter:
                 if assigned and start.get('slots',{}).get(str(int(channel)+1))!=assigned['spool_id']:
                     raise ValueError('Manual material snapshot does not match assigned spool')
             source = self.source(epoch, capture_id)
-            snapshot = self.service.fleet.snapshot().get(printer_id,{})
             context = json.dumps({'filename': history['filename'], 'start_time': history['start_time'],
                                   'start': start, 'channels': sorted(channels), 'source': source,
-                                  'stock_motion_observed': observed and snapshot.get('state')=='module_missing'
-                                      and snapshot.get('printer_connected') is True},
+                                  'motion_start_observed': observed},
                                  sort_keys=True, allow_nan=False)
             old = self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?', (key,)).fetchone()
             if old and old[0] != context:

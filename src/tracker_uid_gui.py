@@ -103,6 +103,9 @@ def serve(owner, fleet, port=0, *, status_reader=None, sender=None, app_info=Non
                 if self.path=='/api/test_printer':
                     if not hasattr(owner,'connected') or set(data)!={'url'}:raise ValueError('Managed session and explicit URL required')
                     return self.reply(200,owner.call('test_printer',**data))
+                if self.path=='/api/add_printer':
+                    if not hasattr(owner,'connected'):raise ValueError('Managed session required')
+                    return self.reply(200,owner.call('add_printer',**data))
                 if self.path.startswith('/api/desktop/'):
                     expected=data.pop('_settings_revision',None)
                     action=self.path.removeprefix('/api/desktop/')

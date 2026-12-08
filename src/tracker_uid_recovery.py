@@ -154,7 +154,8 @@ class Recovery:
         snapshot = fleet.get(job['printer_id'], {})
         manual_channels = {r[0] for r in self.db.execute(
             'SELECT channel FROM uid_job_manual WHERE job_key=?', (key,))}
-        if job['mapping_valid'] and not (manual_channels and capture['evidence']):
+        invalidated = accounting.invalidated_channels(key)
+        if job['mapping_valid'] and not invalidated and not (manual_channels and capture['evidence']):
             return {'status':'pending_motion'}
         history=json.loads(capture['history'])
         saved=self.db.execute('SELECT * FROM uid_recovery_profiles WHERE history_key=?',(capture['history_key'],)).fetchone()
@@ -217,12 +218,13 @@ class Recovery:
                 counter=None
             if len(used)==1 and type(counter) in (float,int) and math.isfinite(counter) and counter>0:
                 i=used[0];totals[str(initial[i])]=mass(counter,plan['parameters'][i]);source_label='printer_history_estimate'
-        manual_used = {ch for ch in manual_channels if totals.get(ch)}
+        used_channels = {ch for ch, total in totals.items() if total > 0}
+        manual_used = used_channels & manual_channels
         if manual_used:
-            if changed or not job['mapping_valid']:
+            if changed or not job['mapping_valid'] or manual_used & invalidated:
                 raise ValueError('Manual spool continuity lost')
             self.verify_manual_capture(key, capture, snapshot, accounting, tools, totals, plan, ctx, manual_used)
-        elif job['mapping_valid']:
+        elif job['mapping_valid'] and not used_channels & invalidated:
             return {'status': 'pending_motion'}
         for ch,t in tools.items():
             if not totals[ch]:continue

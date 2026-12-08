@@ -1,4 +1,4 @@
-# Snapmaker U1 Spool Tracker 2.2.2
+# Snapmaker U1 Spool Tracker 2.2.3
 
 This is a desktop update for Apple Silicon Macs and Windows x64. The RFID
 printer module is separate. An existing compatible module can stay installed.

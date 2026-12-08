@@ -92,6 +92,57 @@ def test_cancel_matching_history_books_partial_usage_once(bench):
     assert catalog.spool('04112233')['remaining_mg'] == 499702
 
 
+@pytest.mark.parametrize(('head', 'fault', 'books_usage'), [
+    (0, 'unused_tag', True),
+    (0, 'rfid_reconnect', True),
+    (0, 'manual_tag_appeared', False),
+    (0, 'motion_gap', False),
+    (3, 'unused_tag', True),
+    (3, 'used_tag', False),
+])
+def test_motion_debits_only_heads_that_fed(bench, head, fault, books_usage):
+    store, catalog, fleet, adapter = bench
+    fleet.states = {'a': snapshot('a', {'1': '04AABBCC', '3': '04112233'})}
+    catalog.register_manual('Manual', 55000, spool_id='manual')
+    accounting = adapter.service.accounting
+    accounting.assign_manual('a', '0', 'manual', fleet.states, confirmed=True)
+    capture = evidence(store, head)
+    capture['profile']['logical_weights'] = [2 if index == head else 0 for index in range(4)]
+    capture['start']['slots']['1'] = 'manual'
+    capture['start']['spools']['manual'] = capture['start']['spools']['spool0']
+    started = adapter.observe_start('a', history(), observed=True, capture_id=capture['capture_id'],
+                                    epoch=capture['epoch'], start=capture['start'], channels=['0', '1', '3'])
+    assert started['status'] == 'started'
+
+    original = copy.deepcopy(fleet.states)
+    if fault in ('unused_tag', 'used_tag'):
+        channel = '1' if fault == 'unused_tag' else str(head)
+        fleet.states['a']['channels'][channel] = {'state': 'unreadable', 'uid': None}
+    elif fault == 'rfid_reconnect':
+        fleet.states['a']['generation'] = 1
+        original['a']['generation'] = 1
+    elif fault == 'manual_tag_appeared':
+        fleet.states['a']['channels']['0'] = {'state': 'present', 'uid': '04AB1234'}
+    elif fault == 'motion_gap':
+        adapter.observation_gap('a', 'Motion disconnected')
+    adapter.service.refresh()
+    fleet.states = original
+    adapter.service.refresh()
+
+    result = adapter.finish('a', history('completed'), capture)
+    if books_usage:
+        assert result['status'] == 'applied'
+        assert adapter.finish('a', history('completed'), capture)['status'] == 'duplicate'
+    else:
+        assert result['status'] == 'review'
+    debits = catalog.db.execute('SELECT delta_mg FROM uid_debits WHERE delta_mg > 0').fetchall()
+    assert [row[0] for row in debits] == ([298] if books_usage else [])
+    assert catalog.spool('04AABBCC')['remaining_mg'] == 300000
+    assert catalog.spool('04112233')['remaining_mg'] == (499702 if books_usage and head == 3 else 500000)
+    assert catalog.db.execute("SELECT remaining_mg FROM uid_spools WHERE spool_id='manual'").fetchone()[0] == (
+        54702 if books_usage and head == 0 else 55000)
+
+
 @pytest.mark.parametrize('fault', ['missing_start', 'gap', 'uid_restart', 'capture', 'total', 'profile', 'incomplete', 'head', 'insertion'])
 def test_uncertainty_persisted_without_debit(bench, fault):
     store, c, f, a = bench

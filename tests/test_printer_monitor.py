@@ -43,6 +43,27 @@ def wait(fn):
     raise AssertionError('Monitor did not reach expected state')
 
 
+def test_add_second_endpoint_preserves_running_collectors(tmp_path):
+    with printer('printing','active.gcode') as (_, url_a), printer('paused','other.gcode') as (_, url_b):
+        s = Session(tmp_path, allowed_urls=[url_a,url_b], worker_factory=create_workers)
+        try:
+            s.call('save_settings', values={'printers':[dict(id='a',name='A',url=url_a)]},
+                   expected_revision=s.call('settings')['revision'])
+            s.call('connect_printers', confirmed=True)
+            wait(lambda: s.call('desktop_snapshot')['monitor']['state']=='printing')
+            original, = s.workers
+            s.call('add_printer', printer=dict(id='b',name='B',url=url_b), guard_mode='off',
+                   expected_revision=s.call('settings')['revision'])
+            wait(lambda: s.call('desktop_snapshot')['monitor']['state']=='paused')
+            assert s.workers[0] is original
+            assert all(worker.is_alive() for worker in original.threads)
+            s.call('save_settings', values={'selected_printer':'a'}, expected_revision=s.call('settings')['revision'])
+            assert s.call('desktop_snapshot')['monitor']['filename']=='active.gcode'
+            assert s.connected and set(s.fleet.snapshot())=={'a','b'}
+        finally:
+            s.close()
+
+
 def test_two_printers_status_survives_missing_uid_motion_and_history(tmp_path):
     with printer('printing', 'a.gcode') as (a, url_a), printer('paused', 'b.gcode') as (b, url_b):
         s = Session(tmp_path, allowed_urls=[url_a, url_b], worker_factory=create_workers)
@@ -112,7 +133,7 @@ def test_live_ui_and_add_printer_placement_all_languages(tmp_path):
                     assert page.locator('#overview-file').inner_text()=='Assembly_PLA_2h21m.gcode'
                     assert page.locator('#desktop-printer-context #desktop-printer-add').count()==1
                     assert page.locator('#printer-form #desktop-printer-add').count()==0
-                    assert page.locator('#desktop-printer-add').is_disabled()
+                    assert page.locator('#desktop-printer-add').is_enabled()
                     for width in (1202,700):
                         page.set_viewport_size(dict(width=width,height=950))
                         assert page.locator('#desktop-printer-context').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')

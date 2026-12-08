@@ -1,8 +1,10 @@
+# Snapmaker U1 Spool Tracker 2.2.3
+
+**[Get release 2.2.3](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.3) · [Read the illustrated guide](docs/guides/Tracker-2.2.1-Guide-EN.md)**
+
+2.2.3 fixes automatic deduction for manually assigned spools and lets you add printers while existing connections keep running.
+
 [![Snapmaker U1 Spool Tracker 2.2.1 — NFC/RFID, macOS and Windows; RFID module downloads separately](docs/releases/assets/2.2.1/cover-en.png)](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.1)
-
-# Snapmaker U1 Spool Tracker 2.2.1
-
-**[Get release 2.2.1](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.1) · [Read the illustrated guide](docs/guides/Tracker-2.2.1-Guide-EN.md)**
 
 Track filament, spool balances and print history across multiple Snapmaker U1 printers in one shared library. Manual tracking works without a printer module; NFC/RFID adds automatic spool discovery and assignment when the U1 confirms filament feeding. Spoolman is optional.
 
@@ -12,24 +14,25 @@ Track filament, spool balances and print history across multiple Snapmaker U1 pr
 
 For NFC/RFID, download the **separate module** below and follow its installation guide. Prepare USB recovery before installing it.
 
-## Download 2.2.1
+## Downloads
 
 | Download | Contents |
 | --- | --- |
-| [Mac — Apple Silicon (arm64)](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/Snapmaker-Tracker-2.2.1-Mac-arm64.zip) | Tracker application |
-| [Windows — x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/Snapmaker-Tracker-2.2.1-Windows-x64.zip) | Tracker application; extract the entire folder, including `_internal` |
+| [Mac — Apple Silicon (arm64)](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.3/Snapmaker-Tracker-2.2.3-Mac-arm64.zip) | Tracker application |
+| [Windows — x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.3/Snapmaker-Tracker-2.2.3-Windows-x64.zip) | Tracker application; extract the entire folder, including `_internal` |
 | **[RFID printer module — separate download](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/Tracker-RFID-U1-2.2.1.zip)** | Module, installation tools, full rollback tools and manuals |
 | [Illustrated documentation](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/Tracker-2.2.1-Documentation.zip) | User, installation, rollback and recovery guides; extract and open `index.html` |
 | **[USB recovery kit — separate download](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/U1-Stock-Recovery-2.1.2.159.zip)** | Log export, disabled recovery request, firmware checker and instructions |
-| [SHA-256 checksums](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/SHA256SUMS.txt) | Verify downloaded files |
+| [Tracker SHA-256 checksums](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.3/SHA256SUMS.txt) | Verify the Mac and Windows ZIPs |
+| [Module and recovery SHA-256 checksums](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/SHA256SUMS.txt) | Verify the separate U1 files |
 
-[Release notes, source archive and verification reports](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.1)
+[Release notes, source archive and verification reports](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.3)
 
 English is the primary public documentation language. **Russian, German, Ukrainian and Spanish** illustrated translations are included as supplements in the downloadable manuals. HTML and images work offline.
 
 ## Start here
 
-1. **Back up Tracker and close the previous version before updating.** Version 2.2.1 uses the existing `Snapmaker Tracker 2.1` profile; RFID Preview profiles are not imported automatically.
+1. **Back up Tracker and close the previous version before updating.** Version 2.2.3 uses the existing `Snapmaker Tracker 2.1` profile; RFID Preview profiles are not imported automatically.
 2. Follow the [illustrated English user guide](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/main/docs/guides/Tracker-2.2.1-Guide-EN.md) to add printers, connect and manage your library. Without the module, assign spools manually. With RFID, new programmed tags populate the library; known UIDs retain their balance and history.
 3. For the optional module, read [installation, disabling and full rollback](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v2.2.1/docs/guides/RFID-U1-Install-Rollback-EN.md) and prepare [USB recovery when menu and SSH are unavailable](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v2.2.1/docs/guides/U1-stock-USB-recovery-EN.md) **before modifying the printer**.
 
@@ -48,13 +51,13 @@ Keep the semicolon and braces, save the preset, **select it in the current proje
 
 ## Everyday use and verification
 
-Keep the computer awake and Tracker running and connected during accounting, including prints started from Snapmaker Space. Check History after printing. Multiple printers share the library within one Tracker profile; RFID identifies a physical spool by UID, not by material or color. Spoolman links and usage delivery are configured separately.
+Keep the computer awake and Tracker running and connected during accounting, including prints started from Snapmaker Space. Check History after printing. You can add up to 32 printers to one Tracker profile. Active printers share the library; RFID identifies a physical spool by UID, not by material or color. Spoolman links and usage delivery are configured separately.
 
-Final Mac and Windows packages passed isolated checks; Windows includes native window/tray tests. The module was checked on one physical U1, including full rollback and reinstallation. **Windows with a physical U1 and module installation from Windows remain unverified.** The Mac build is arm64 and ad-hoc signed, not Apple-notarized. See [validation and limitations](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v2.2.1/docs/releases/2.2.1-validation-en.md).
+The 2.2.3 Mac and Windows packages passed isolated checks, including Windows startup and native window/tray tests. The module was checked on one physical U1, including full rollback and reinstallation. **Windows with a physical U1 and module installation from Windows remain unverified.** The Mac build is arm64 and ad-hoc signed, not Apple-notarized. See [validation and limitations](https://github.com/gromvs75/snapmaker-u1-spool-tracker/blob/v2.2.1/docs/releases/2.2.1-validation-en.md).
 
 ## Project
 
-Use the [v2.2.1 source tag](https://github.com/gromvs75/snapmaker-u1-spool-tracker/tree/v2.2.1) for the released code. Source lives in `src/`, tests in `tests/`, guides in `docs/`, packaging in `packaging/`, and simulators in `dev/`.
+Use the [v2.2.3 source tag](https://github.com/gromvs75/snapmaker-u1-spool-tracker/tree/v2.2.3) for the released code. Source lives in `src/`, tests in `tests/`, guides in `docs/`, packaging in `packaging/`, and simulators in `dev/`.
 
 [Release history](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases) · [Report a problem](https://github.com/gromvs75/snapmaker-u1-spool-tracker/issues) · [MIT license](LICENSE)
 

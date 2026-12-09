@@ -41,6 +41,25 @@ def test_create_lost_response_same_intent_and_changed_replay(inventory):
     assert l.db.execute('SELECT count(*) FROM uid_debits').fetchone()[0]==0
 
 
+def test_nominal_is_independent_of_manual_spool_balance(inventory):
+    library, desktop, fleet = inventory
+    sid = perform(library, desktop, fleet, 'spools/add',
+                  dict(name='PLA', remaining_g='125.259', nominal_weight_g='1000'))['spool_id']
+    calibration = dict(diameter_mm=None, density_g_cm3=None)
+    assert spool(library, sid)['details']['nominal_weight_g'] == 1000
+    for bad in (0, 10001, 'nan', True):
+        with pytest.raises(ValueError, match='номинальную массу'):
+            perform(library, desktop, fleet, 'spools/calibration',
+                    dict(id=sid, calibration=calibration, nominal_weight_g=bad))
+    for nominal in ('750', None):
+        perform(library, desktop, fleet, 'spools/calibration',
+                dict(id=sid, calibration=calibration, nominal_weight_g=nominal))
+        after = spool(library, sid)
+        assert after['details'].get('nominal_weight_g') == (float(nominal) if nominal else None)
+        assert after['remaining_mg'] == 125259
+    assert not library.db.execute('SELECT 1 FROM uid_debits').fetchone()
+
+
 def test_exact_weight_color_clear_stale_and_remote_guards(inventory):
     l,d,f=inventory
     sid=l.create('PLA',100,fleet=f)['spool_id']

@@ -162,8 +162,10 @@ class HistoryReview:
                 event = json.loads(row[0]) if row else None
                 final_usage = (isinstance(event,list) and len(event)==4
                     and event[:2]==['cancelled',job['source']]
-                    and event[2] in ('executed_gcode','motion_estimate')
+                    and event[2] in ('executed_gcode','motion_estimate','last_motion_estimate')
                     and event[3]=={t['channel']:t['used_mg'] for t in tools})
+                if final_usage and event[2] == 'last_motion_estimate':
+                    value['usage_proposal'] = dict(basis=event[2], totals_mg=event[3], totals_by_spool_mg=amounts)
             except (ValueError,TypeError):
                 pass
         accounted = bool(value['receipt'] or job['state']=='completed' or final_usage)
@@ -182,8 +184,11 @@ class HistoryReview:
         phase=read_state(self.db,job_key)
         terminal_status=(value['history'] or {}).get('status')
         terminal_known=terminal_status in ('completed','cancelled','klippy_shutdown','klippy_disconnect','interrupted')
-        if not accounted and not terminal_known and (terminal_status=='error' or
-                phase.get('phase') in ('printing','paused','error')):
+        settling_cancellation = (terminal_status == 'cancelled' and job['state'] == 'active'
+            and job['mapping_valid'] and not capture.get('evidence') and not reasons
+            and self.accounting.last_motion_totals(job_key) is not None)
+        if not accounted and (settling_cancellation or not terminal_known and (
+                terminal_status=='error' or phase.get('phase') in ('printing','paused','error'))):
             value.update(can_review=False,review_block='observing')
         value['print_state']=phase.get('phase')
         value['awaiting']=phase.get('awaiting')

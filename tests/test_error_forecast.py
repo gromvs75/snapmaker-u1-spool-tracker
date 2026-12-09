@@ -59,6 +59,17 @@ def test_long_resumable_error_refreshes_forecast_without_writes(bench, monkeypat
     assert current_print_forecast(data,life)[0]['after']==480
 
 
+def test_current_print_forecast_reads_latest_sqlite_measurement(bench):
+    life, key, catalog, _, data = forecast_fixture(bench)
+    data['monitor']['state'] = 'printing'
+    capture = evidence(bench[0])
+    life.live_usage('a', capture['epoch'], capture['capture_id'], {'0': 3.2})
+    life.live_usage('a', capture['epoch'], capture['capture_id'], {'0': 4.5})
+    row, = current_print_forecast(data, life)
+    assert row['live_used'] == 4.5
+    assert life.adapter.service.accounting.job(key)['state'] == 'active'
+
+
 @pytest.mark.parametrize('fault', ['cancelled','completed','klippy_shutdown','klippy_disconnect',
     'interrupted','shutdown','missing_mcu','another_job','another_file','wrong_spool',
     'changed_mapping','quarantined','stale_monitor','stale_observation','offline','unverified_mapping',

@@ -14,6 +14,11 @@ from test_legacy_backup_restore import restore
 from desktop_ui_helpers import audit_dialog
 
 
+def choose_spool(dialog, name, row=0):
+    dialog.get_by_role('combobox').nth(row).click()
+    dialog.get_by_role('option', name=name).click(timeout=7000)
+
+
 @pytest.mark.parametrize('lost_reply',[False,True])
 def test_history_only_choose_spool_send_restore_and_replay(tmp_path,remote,lost_reply):
     value,url=remote;sid=remote_id(url,42);old=Store(tmp_path/'old')
@@ -50,11 +55,11 @@ def test_history_only_choose_spool_send_restore_and_replay(tmp_path,remote,lost_
             assert not app.call('inspect')['debits'] and not value['writes']
             if not lost_reply:
                 page.screenshot(path=str(out/'manual-empty.png'))
-            spool.select_option('other')
+            choose_spool(dialog, 'Other roll')
             expect(amount).to_be_enabled()
             expect(apply).to_have_text('Учесть в Tracker')
             amount.fill('9')
-            spool.select_option(sid)
+            choose_spool(dialog, 'Test PLA')
             expect(amount).to_have_value('')
             expect(apply).to_have_text('Учесть в Tracker и продолжить')
             amount.fill('3.5')
@@ -74,7 +79,7 @@ def test_history_only_choose_spool_send_restore_and_replay(tmp_path,remote,lost_
                 dialog.get_by_role('button',name='Убрать строку').click()
                 expect(apply).to_be_enabled()
                 dialog.get_by_role('button',name='Добавить ещё катушку').click()
-                second.select_option('other')
+                choose_spool(dialog, 'Other roll', row=1)
                 dialog.get_by_label('Расход, г',exact=True).nth(1).fill('1.25')
                 expect(apply).to_be_enabled()
             debit_count=2 if lost_reply else 1
@@ -148,7 +153,7 @@ def test_history_only_local_spool_has_amount_before_confirmation(tmp_path):
             page.locator('#uid-history-prepare').click()
 
             dialog=page.locator('#uid-history-dialog')
-            dialog.locator('#uid-history-spool').select_option('generic',timeout=7000)
+            choose_spool(dialog, 'Generic Basis')
             page.locator('#uid-review-ack').check()
             amount=dialog.get_by_label('Расход, г',exact=True)
             apply=dialog.get_by_role('button',name='Учесть в Tracker',exact=True)

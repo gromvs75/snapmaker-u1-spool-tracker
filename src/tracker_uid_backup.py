@@ -13,7 +13,7 @@ RECOVERY_ADDITIONS = {'uid_discovered_spools', 'uid_head_bindings', 'manual_plac
                      'uid_replacement_state', 'uid_replacement_events', 'uid_print_state', 'uid_history_capture_links',
                      'uid_recovery_decisions', 'uid_history_decisions', 'uid_export_plans', 'uid_inventory_edits', 'uid_start_checks',
                      'uid_rfid_rolls', 'uid_rfid_aliases', 'uid_rfid_creations', 'uid_rfid_roll_keys',
-                     'uid_job_invalidated_channels'}
+                     'uid_job_invalidated_channels', 'uid_motion_live_usage'}
 
 
 def migrate_copy(db, live):
@@ -27,7 +27,8 @@ def migrate_copy(db, live):
     with db:
         for name in sorted(missing):
             db.execute(expected[name][3])
-    return sorted(missing)
+    # Creating the installation's empty checkpoint table is not a backup upgrade.
+    return sorted(missing - {'uid_motion_live_usage'})
 
 
 def schema(db):
@@ -45,6 +46,10 @@ def export(db):
         copy = sqlite3.connect(path)
         try:
             db.backup(copy)
+            # Provisional measurements belong to this installation. Keep
+            # portable backups compatible with versions that lack this table.
+            with copy:
+                copy.execute('DROP TABLE IF EXISTS uid_motion_live_usage')
             if copy.execute('PRAGMA integrity_check').fetchone()[0] != 'ok' or copy.execute('PRAGMA foreign_key_check').fetchall():
                 raise ValueError('Проверка целостности копии не пройдена.')
         finally:
@@ -115,6 +120,8 @@ def restore(package, live, expected_revision):
                 source.execute('UPDATE manual_assignments SET confirmed=0,version=lower(hex(randomblob(16)))')
                 source.execute('UPDATE uid_locations SET confirmed=0')
                 source.execute("UPDATE uid_jobs SET mapping_valid=0 WHERE state='active'")
+                if source.execute("SELECT 1 FROM sqlite_master WHERE name='uid_motion_live_usage'").fetchone():
+                    source.execute('DELETE FROM uid_motion_live_usage')
                 if source.execute("SELECT 1 FROM sqlite_master WHERE name='uid_recovery_profiles'").fetchone():
                     source.execute('UPDATE uid_recovery_profiles SET quarantined=1')
                 if source.execute("SELECT 1 FROM sqlite_master WHERE name='uid_start_checks'").fetchone():

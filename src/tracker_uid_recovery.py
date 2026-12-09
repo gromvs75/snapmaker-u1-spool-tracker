@@ -7,7 +7,8 @@ import hashlib
 import json
 import math
 
-TERMINAL={'completed','cancelled','error','klippy_shutdown','klippy_disconnect','interrupted'}
+STOPPED = {'cancelled', 'klippy_shutdown', 'klippy_disconnect', 'interrupted'}
+TERMINAL = STOPPED | {'completed', 'error'}
 
 
 def mass(length,parameter):
@@ -115,6 +116,12 @@ class Recovery:
             if data is None:raise ValueError('Layer estimate unavailable')
             ranges={str(mapping[i]):[mass(data['low_mm'][i],profile['parameters'][i]),mass(data['high_mm'][i],profile['parameters'][i])] for i in used}
             basis='layer_range_estimate'
+        elif for_review and history['status'] in STOPPED and not events:
+            sample = self.db.execute('SELECT totals_mg FROM uid_motion_live_usage WHERE job_key=?', (key,)).fetchone()
+            totals = json.loads(sample['totals_mg']) if sample else {}
+            if not set(totals) <= set(bindings) or not any(totals.values()):
+                raise ValueError('No usable history counter or saved motion sample')
+            basis = 'last_motion_estimate'
         else:raise ValueError('No usable history counter; layer estimate requires an explicit layer')
         by_spool={}
         if events:
@@ -132,7 +139,7 @@ class Recovery:
                 if by_spool is not None:by_spool[sid]=by_spool.get(sid,0)+mass(counter,profile['parameters'][logical])-mass(boundary,profile['parameters'][logical])
         else:
             for channel,amount in totals.items():by_spool[bindings[channel]]=by_spool.get(bindings[channel],0)+amount
-        revision=hashlib.sha256(json.dumps([dict(row),dict(job),dict(saved),layer],sort_keys=True).encode()).hexdigest()
+        revision=hashlib.sha256(json.dumps([dict(row),dict(job),dict(saved),layer,totals],sort_keys=True).encode()).hexdigest()
         return dict(job_key=key,history_status=history['status'],basis=basis,totals_mg=totals,ranges_mg=ranges,
                     totals_by_spool_mg=by_spool,
                     original_spools=bindings,revision=revision,requires_confirmation=True,authorizes_debit=False,

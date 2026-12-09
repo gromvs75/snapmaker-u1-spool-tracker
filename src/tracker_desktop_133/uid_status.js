@@ -1,9 +1,10 @@
 // Channel capability is independent of the number of tags awaiting registration.
 (()=>{
- const t=desktopText,summary=node('p'),channels=node('p');
+ const t=desktopText,section=node('section',undefined,'tag-reader'),summary=node('p'),channels=node('ul'),hint=node('p');
  summary.id='desktop-uid-status';summary.setAttribute('role','status');
- channels.id='desktop-uid-channels';channels.className='subtitle';
- el('desktop-tags-dialog').querySelector('.gd-body').prepend(summary,channels);
+ channels.id='desktop-uid-channels';hint.className='tag-reader-hint';
+ section.append(summary,channels,hint);
+ el('desktop-tags-dialog').querySelector('.gd-body').prepend(section);
  const label=state=>({
   ready:t('RFID / UID: канал готов','RFID / UID: channel ready','RFID / UID: Kanal bereit','RFID / UID: канал готовий','RFID / UID: canal listo'),
   module_missing:t('RFID / UID: модуль не установлен. Доступно ручное назначение катушек.','RFID / UID: module not installed. Manual spool assignment is available.','RFID / UID: Modul nicht installiert. Manuelle Spulenzuordnung ist verfügbar.','RFID / UID: модуль не встановлено. Доступне ручне призначення котушок.','RFID / UID: módulo no instalado. Puede asignar bobinas manualmente.'),
@@ -28,7 +29,17 @@
   const channel=data.uid_channels?.[data.selected_printer]||{state:'stopped',channels:{}};
   const printer=data.printers.find(p=>p.id===data.selected_printer);
   summary.textContent=(printer?printer.name+' · ':'')+label(channel.state);
-  channels.textContent=channel.state==='ready'?Object.entries(channel.channels).map(([head,c])=>'T'+head+': '+channelLabel(c.state)).join(' · '):'';
+  const slots=channel.state==='ready'?Object.entries(channel.channels):[];
+  channels.replaceChildren(...slots.map(([head,c])=>{
+   const item=node('li');
+   item.append(node('strong','T'+head),node('span',channelLabel(c.state)));
+   item.dataset.state=c.state;
+   return item;
+  }));
+  channels.hidden=!slots.length;
+  const stale=slots.some(([,c])=>c.state==='stale');
+  hint.hidden=!stale;
+  hint.textContent=t('Показаны результаты последнего чтения.','Showing the last reading.','Die letzte Lesung wird angezeigt.','Показано останнє читання.','Se muestra la última lectura.');
   const open=el('desktop-tags-open'),count=Object.values(channel.channels||{}).filter(c=>c.state==='present'&&c.uid).length;
   open.textContent='RFID / UID · '+(channel.state==='ready'?count:channel.state==='module_missing'?t('нет модуля','no module','kein Modul','немає модуля','sin módulo'):t('недоступен','unavailable','nicht verfügbar','недоступний','no disponible'));
   open.title=summary.textContent;

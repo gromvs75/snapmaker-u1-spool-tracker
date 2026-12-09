@@ -35,7 +35,8 @@ def setup(bench):
 
 @pytest.mark.parametrize('phase',['paused','error'])
 @pytest.mark.parametrize('choice',['resume','cancel'])
-def test_error_waits_for_decision_then_resume_or_confirm(bench,phase,choice):
+@pytest.mark.parametrize('history_first', [False, True])
+def test_error_waits_for_decision_then_books_verified_cancellation_once(bench,phase,choice,history_first):
     life,key,status,e,c,fleet,observe=setup(bench)
     review=HistoryReview(life.adapter.service.accounting)
     observe(phase,message='Synthetic heater error')
@@ -45,17 +46,18 @@ def test_error_waits_for_decision_then_resume_or_confirm(bench,phase,choice):
     if choice=='resume':observe('printing',message='')
     observe('cancelled',message='')
     e['terminal_state']='cancelled'
-    life.terminal('a',e)
-    result=life.history('a',[dict(history('cancelled'),filament_used=100)])[0]
-    detail=review.detail(key)
-    if choice=='cancel':
-        assert result['status']=='review'
-        assert detail['can_review']
-        assert detail['usage_proposal']['totals_mg']=={'0':298}
-        assert not detail['debits']
+    terminal = dict(history('cancelled'), filament_used=100)
+    if history_first:
+        assert life.history('a', [terminal])[0]['status'] == 'pending'
+        result = life.terminal('a', e)
     else:
-        assert result['status']=='applied'
-        assert detail['accounted_mg']==298 and not detail['can_review']
+        assert life.terminal('a', e)['status'] == 'pending'
+        result = life.history('a', [terminal])[0]
+    detail=review.detail(key)
+    assert result['status']=='applied'
+    assert detail['accounted_mg']==298 and not detail['can_review']
+    assert MotionLifecycle(life.adapter).history('a',[terminal])[0]['status']=='duplicate'
+    assert [r['delta_mg'] for r in c.db.execute('SELECT delta_mg FROM uid_debits')] == [298]
 
 
 def replace(life,c,fleet,sid='new'):
@@ -63,13 +65,52 @@ def replace(life,c,fleet,sid='new'):
     return life.adapter.service.accounting.assign_manual('a','0',sid,fleet.states,confirmed=True,expected_version=version)
 
 
-def test_cancel_from_pause_without_reason_does_not_guess_user_or_error(bench):
+def test_cancel_from_pause_with_unverified_motion_stays_in_review(bench):
     life,key,status,e,c,fleet,observe=setup(bench)
     observe('paused',message='');observe('cancelled',message='')
-    e['terminal_state']='cancelled';life.terminal('a',e)
+    e['terminal_state']='cancelled'
+    e['comparison']['matches']=False
+    life.terminal('a',e)
     assert life.history('a',[dict(history('cancelled'),filament_used=100)])[0]['status']=='review'
     d=HistoryReview(life.adapter.service.accounting).detail(key)
     assert d['can_review'] and d['usage_proposal']['totals_mg']=={'0':298} and not d['debits']
+
+
+@pytest.mark.parametrize('state', ['cancelled', 'klippy_shutdown', 'klippy_disconnect', 'interrupted'])
+def test_stopped_print_books_last_measured_usage_once(bench, state):
+    life, key, _, evidence, catalog, _, observe = setup(bench)
+    life.live_usage('a', evidence['epoch'], evidence['capture_id'], {'0': .298})
+    life.live_usage('a', evidence['epoch'], evidence['capture_id'], {'0': .358})
+    sample = catalog.db.execute('SELECT totals_mg FROM uid_motion_live_usage WHERE job_key=?', (key,)).fetchone()
+    assert json.loads(sample['totals_mg']) == {'0': 358}
+    observe('error')
+    assert life.history('a', [history('error')])[0]['status'] == 'pending'
+    assert not catalog.db.execute('SELECT * FROM uid_debits').fetchall()
+    life.disconnected('a')
+    life = MotionLifecycle(life.adapter)
+    assert life.history('a', [history(state)])[0]['status'] == 'applied'
+    assert life.history('a', [history(state)])[0]['status'] == 'duplicate'
+    assert life.terminal('a', dict(evidence, terminal_state='cancelled'))['status'] == 'duplicate'
+    detail = HistoryReview(life.adapter.service.accounting).detail(key)
+    assert not detail['can_review']
+    assert detail['usage_proposal']['basis'] == 'last_motion_estimate'
+    assert detail['usage_proposal']['totals_by_spool_mg'] == {'old': 358}
+    assert detail['accounted_mg'] == 358
+    assert [(r['spool_id'], r['delta_mg']) for r in detail['debits']] == [('old', 358)]
+
+
+def test_cancel_without_final_motion_uses_saved_measurement_after_settling(bench, monkeypatch):
+    life, key, _, evidence, catalog, _, observe = setup(bench)
+    life.live_usage('a', evidence['epoch'], evidence['capture_id'], {'0': .358})
+    observe('cancelled')
+    clock = iter((1., 37.))
+    with monkeypatch.context() as patch:
+        patch.setattr('tracker_uid_motion_lifecycle.time.monotonic', lambda: next(clock))
+        assert life.history('a', [history('cancelled')])[0]['status'] == 'pending'
+        assert not catalog.db.execute('SELECT * FROM uid_debits').fetchall()
+        assert not HistoryReview(life.adapter.service.accounting).detail(key)['can_review']
+        assert life.history('a', [history('cancelled')])[0]['status'] == 'applied'
+    assert HistoryReview(life.adapter.service.accounting).detail(key)['accounted_mg'] == 358
 
 
 @pytest.mark.parametrize('terminal',['completed','cancelled'])
@@ -136,11 +177,10 @@ def test_runout_sensor_before_pause_and_two_replacements_then_error_cancel(bench
     e['terminal_state']='cancelled';e['heads'][0]['net_mm']=200;e['comparison']['printer_total_mm']=200
     life.terminal('a',e)
     result=life.history('a',[dict(history('cancelled'),filament_used=200)])[0]
-    assert result['status']=='review'
+    assert result['status']=='applied'
     d=HistoryReview(life.adapter.service.accounting).detail(key)
-    assert d['can_review'] and d['usage_proposal']['totals_by_spool_mg']=={'old':328,'new':119,'third':150}
-    assert {r['spool_id']:r['suggested_additional_mg'] for r in d['candidates']}=={'old':328,'new':119,'third':150}
-    assert not d['debits']
+    assert not d['can_review']
+    assert {r['spool_id']:r['delta_mg'] for r in d['debits']}=={'old':328,'new':119,'third':150}
 
 
 def test_terminal_evidence_survives_idle_and_old_backup_migrates(bench):

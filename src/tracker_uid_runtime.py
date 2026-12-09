@@ -148,6 +148,7 @@ class AccountingOwner:
                         observed=guard.snapshot(result['selected_printer']);live=observed['monitor']
                         if live and 0<=__import__('time').time()-live['checked_at']<5:result['monitor'].update(live)
                         result['current_print_forecast']=current_print_forecast(result,lifecycle)
+                        result['live_spools']=lifecycle.live_spool_usage(result['spools'], guard.live)
                         result['last_guard']=observed['guard']
                         if observed['guard']:
                             from tracker_uid_migration import history_identity

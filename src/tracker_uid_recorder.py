@@ -205,7 +205,7 @@ class MotionStreamRecorder:
                     or row['estimated_g'] is None
                 ):
                     return None
-            return {str(row['head']): row['estimated_g'] for row in motion} if motion else None
+            return {str(row['head']): row['estimated_g'] for row in motion}
 
         def terminal_snapshot(state):
             report = feed.report()
@@ -291,6 +291,8 @@ class MotionStreamRecorder:
                     self._write('auto_accounting_review', reason='Cancellation motion did not settle')
                     completion_time = None
                 elif now - completion_time > 35:
+                    if terminal['state'] == 'cancelled':
+                        self.lifecycle.disconnected(self.printer_id, 'Cancellation motion did not settle')
                     self._write('auto_accounting_review', reason='Complete verified evidence unavailable')
                     completion_time = None
                 else:
@@ -301,6 +303,8 @@ class MotionStreamRecorder:
                         completion_time = None
                     except (ValueError, MotionDataError, KeyError, TypeError) as exc:
                         if now - completion_time >= 30:
+                            if terminal['state'] == 'cancelled':
+                                self.lifecycle.disconnected(self.printer_id, 'Cancellation motion did not settle')
                             self._write('auto_accounting_review', reason=str(exc)[:200])
                             completion_time = None
             if capture_id and now >= next_live_update and hasattr(self.lifecycle, 'live_usage'):

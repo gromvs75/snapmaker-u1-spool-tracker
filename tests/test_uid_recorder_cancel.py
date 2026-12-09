@@ -17,7 +17,8 @@ def motion(*rows):
     return {'method': 'notify_tracker_head_0', 'params': {'data': list(rows)}}
 
 
-def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1):
+def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1,
+           initial_status=None, live_samples=None):
     store, *_ = setup_plan(tmp_path)
     profile = make_evidence(store)['profile']
     clock = [1010.0]
@@ -27,6 +28,9 @@ def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1):
     class Lifecycle:
         def start(self, pid, **kw): starts.append(kw)
         def disconnected(self, *args): pass
+        def live_usage(self, pid, epoch, capture_id, amounts):
+            if live_samples is not None:
+                live_samples.append(amounts)
         def terminal(self, pid, e):
             received.append(copy.deepcopy(e))
             if retry and len(received)==1:
@@ -34,7 +38,8 @@ def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1):
             return {'status': 'applied' if e['comparison']['matches'] else 'review',
                     'reason': 'Motion differs from printer total'}
     recorder = MotionStreamRecorder(store, Lifecycle(), 'a', channels=['0'])
-    queue = [(0, {'id': 10, 'result': {'status': {'print_stats': {'state': 'standby'}}}}),
+    standby = {'print_stats': {'state': 'standby'}, **(initial_status or {})}
+    queue = [(0, {'id': 10, 'result': {'status': standby}}),
              *[(0, {'id': n, 'result': {}}) for n in range(1, 5)],
              (0, status(state='printing', filename='job.gcode', filament_used=0)), *events]
     class Socket:
@@ -57,6 +62,24 @@ def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1):
     finally:
         recorder.stop()
     return received
+
+
+def test_live_motion_estimate_ignores_rfid_on_unused_heads(tmp_path, monkeypatch):
+    observed = {
+        'filament_feed left': {'extruder0': {
+            'module_exist': True, 'disable_auto': False, 'filament_detected': True}},
+        'filament_detect': {'state': [0, 1, 1, 1], 'info': [{'CARD_UID': 0}] * 4},
+    }
+    samples = []
+    events = [(1, motion(move(1, 100))), (1, status(filament_used=100)),
+              (1, motion(move(2, 100))), (1, status(filament_used=200)),
+              (1, status(state='cancelled', filament_used=200))]
+    record(tmp_path, monkeypatch, events, initial_status=observed, live_samples=samples)
+    measured = [sample for sample in samples if sample]
+    assert len(measured) == 2 and all(sample.keys() == {'0'} for sample in measured)
+    assert measured[0]['0'] == pytest.approx(.298, abs=.001)
+    assert measured[1]['0'] == pytest.approx(.597, abs=.001)
+    assert samples[-1] is None
 
 
 @pytest.mark.parametrize('fresh_profile',[True,False])

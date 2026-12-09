@@ -3,9 +3,11 @@
  const t=desktopText,button=(id,text,fn)=>{const b=node('button',text);b.id=id;b.type='button';b.onclick=()=>run(fn);return b};
  let rows=[],data=null,selected=null,preview=null,busy=false,request=null,reviewing=false;
  const open=button('desktop-tags-open','RFID / UID',async()=>{dialog.showModal();await refresh()});el('inventory-toolbar').append(open);
- const dialog=node('dialog');dialog.id='desktop-tags-dialog';dialog.className='inventory-dialog';dialog.style.cssText='margin:0 0 0 auto;height:100%;max-height:100%;width:min(460px,100%);border-radius:16px 0 0 16px';document.body.append(dialog);
- const title=node('h2'),steps=node('p'),queue=node('div'),known=node('details'),knownTitle=node('summary'),knownRows=node('div'),form=node('form'),error=node('p');error.id='desktop-tags-message';error.setAttribute('role','status');known.append(knownTitle,knownRows);
- const close=button('desktop-tags-close','',async()=>dialog.close()),refreshButton=button('desktop-tags-refresh','',refresh);dialog.append(close,title,steps,queue,known,form,error,refreshButton);
+ const dialog=node('dialog');dialog.id='desktop-tags-dialog';dialog.className='inventory-dialog';document.body.append(dialog);
+ const title=node('h2'),steps=node('p',undefined,'tag-selection'),queue=node('div',undefined,'tag-queue');
+ const known=node('details',undefined,'tag-known'),knownTitle=node('summary'),knownRows=node('ul'),form=node('form'),error=node('p');
+ error.id='desktop-tags-message';error.setAttribute('role','status');known.append(knownTitle,knownRows);
+ const close=button('desktop-tags-close','',async()=>dialog.close()),refreshButton=button('desktop-tags-refresh','',refresh);dialog.append(close,title,queue,steps,form,known,error,refreshButton);
  const mode=node('select'),modeLabel=node('label'),existing=node('select'),name=node('input'),material=node('input'),mass=node('input'),ack=node('input'),save=node('button');
  mode.id='desktop-tag-mode';existing.id='desktop-tag-existing';name.id='desktop-tag-name';material.id='desktop-tag-material';mass.id='desktop-tag-mass';mass.type='number';mass.min=0;mass.step='0.001';ack.type='checkbox';ack.id='desktop-tag-ack';save.id='desktop-tag-save';save.type='submit';name.maxLength=material.maxLength=100;
  const next=button('desktop-tag-next','',async()=>{reviewing=true;ack.checked=false;validate()}),back=button('desktop-tag-back','',async()=>{reviewing=false;ack.checked=false;validate()}),attachment=node('div');attachment.id='desktop-tag-attachment';attachment.className='gd-notice';
@@ -24,9 +26,36 @@
   caption(ackLabel,ack,t('Подтверждаю: эта метка закреплена на выбранной катушке.','I confirm this tag is attached to the selected spool.','Dieses Tag gehört zur ausgewählten Spule.','Підтверджую: ця мітка закріплена на вибраній котушці.','Confirmo que esta etiqueta está fijada a la bobina seleccionada.'));
  }
  async function run(fn){if(busy)return;busy=true;validate();error.textContent='';try{await fn()}catch(e){error.textContent=e.message}finally{busy=false;validate()}}
- async function refresh(){data=await desktopCore('state');rows=data.occupied.filter(r=>r.uid&&!r.spool);knownRows.replaceChildren();for(const r of data.occupied.filter(r=>r.uid&&r.spool)){const p=data.printers.find(p=>p.id===r.printer_id);knownRows.append(node('p',(p?.name||r.printer_id)+' · T'+r.channel+' · '+r.uid+' · '+r.spool.name+' · '+(r.usable?t('Подтверждена','Confirmed','Bestätigt','Підтверджена','Confirmada'):t('Нужна проверка','Needs review','Prüfung erforderlich','Потрібна перевірка','Requiere revisión'))))}known.hidden=!knownRows.children.length;known.open=!rows.length;preview=null;request=null;reviewing=false;ack.checked=false;language();draw();if(rows.length)await choose(rows.find(r=>key(r)===key(selected))||rows[0]);else{selected=null;error.textContent=t('Новых считанных меток нет. Состояние канала указано выше.','No new tags have been read. Channel status is shown above.','Keine neuen Tags gelesen. Der Kanalstatus steht oben.','Нових зчитаних міток немає. Стан каналу вказано вище.','No se han leído etiquetas nuevas. El estado del canal aparece arriba.')}await loadData()}
+ const pendingTag=row=>row.uid&&!row.spool&&row.state==='needs_registration';
+ async function refresh(){
+  data=await desktopCore('state');rows=data.occupied.filter(pendingTag);
+  knownRows.replaceChildren();
+  for(const r of data.occupied.filter(r=>r.uid&&r.spool)){
+   const row=node('li'),text=node('div'),printer=data.printers.find(p=>p.id===r.printer_id);
+   const uid=(data.printers.length>1?(printer?.name||r.printer_id)+' · ':'')+'UID '+r.uid;
+   text.append(node('strong',r.spool.name),node('small',uid));
+   const state=r.usable?t('Привязана','Linked','Verknüpft','Прив’язана','Vinculada'):
+    r.state==='uncertain'?t('Сохранённая привязка','Saved link','Gespeicherte Zuordnung','Збережена прив’язка','Vínculo guardado'):
+    t('Нужна проверка','Needs review','Prüfung erforderlich','Потрібна перевірка','Requiere revisión');
+   row.append(node('span','T'+r.channel,'tag-head'),text,node('span',state,'tag-linked'));
+   knownRows.append(row);
+  }
+  known.hidden=!knownRows.children.length;known.open=!rows.length;preview=null;request=null;reviewing=false;ack.checked=false;
+  steps.textContent='';language();draw();
+  if(rows.length)await choose(rows.find(r=>key(r)===key(selected))||rows[0]);
+  else selected=null;
+  await loadData();
+ }
  const key=r=>r?[r.printer_id,r.channel,r.uid].join(':'):'';
- function draw(){queue.replaceChildren();for(const row of rows){const printer=data.printers.find(p=>p.id===row.printer_id);const b=button('',(printer?.name||row.printer_id)+' · T'+row.channel+' · '+row.uid,()=>choose(row));b.style.cssText='display:block;width:100%;text-align:left;margin:6px 0';b.dataset.uid=row.uid;b.setAttribute('aria-current',String(key(row)===key(selected)));queue.append(b)}}
+ function draw(){
+  queue.replaceChildren();
+  if(!rows.length&&data)queue.append(node('p',t('Новых меток нет.','No new tags.','Keine neuen Tags.','Нових міток немає.','No hay etiquetas nuevas.')));
+  for(const row of rows){
+   const printer=data.printers.find(p=>p.id===row.printer_id);
+   const b=button('',(printer?.name||row.printer_id)+' · T'+row.channel+' · '+row.uid,()=>choose(row));
+   b.dataset.uid=row.uid;b.setAttribute('aria-current',String(key(row)===key(selected)));queue.append(b);
+  }
+ }
  async function choose(row){selected=row;preview=null;request=null;reviewing=false;ack.checked=false;name.value=material.value=mass.value=density.value=diameter.value=nominal.value='';draw();
   const params={printer_id:row.printer_id,channel:row.channel,uid:row.uid};
   const decoded=await desktopCore('rfid_preview',params);
@@ -68,7 +97,7 @@
   await desktopCore('tag_register',{...payload,request_id:request.id});await refresh();
  })};
  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
- const base=window.desktopInventoryLoaded;window.desktopInventoryLoaded=d=>{base(d);const count=d.observations.filter(r=>r.uid&&!r.spool).length;open.textContent='RFID / UID · '+count;language()};
+ const base=window.desktopInventoryLoaded;window.desktopInventoryLoaded=d=>{base(d);const count=d.observations.filter(pendingTag).length;open.textContent='RFID / UID · '+count;language()};
  el('cal-read').addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();open.click()},true);
  // UID identity changes only through observed registration, never a text field.
  el('cal-uid').readOnly=true;el('cal-mode').disabled=true;language();validate();

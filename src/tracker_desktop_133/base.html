@@ -266,6 +266,7 @@
       <input type="text" id="new-name" placeholder="Spool name" required>
       <input type="text" id="new-mat" placeholder="Material" style="max-width: 130px;" required>
       <input type="number" id="new-weight" placeholder="Grams" value="1000" style="max-width: 100px;" required>
+      <input type="number" id="new-nominal" min="1" max="10000" step="any">
       <button type="submit" id="t-add-btn">+ Add Spool</button>
     </form>
     <details class="color-picker" id="new-color-picker" open>
@@ -290,6 +291,7 @@
         <div class="form-inline">
           <input id="cal-diameter" type="number" min="0.5" max="4" step="any" aria-label="Filament diameter, mm" placeholder="Diameter, mm">
           <input id="cal-density" type="number" min="0.1" max="5" step="any" aria-label="Density, g/cm³" placeholder="Density, g/cm³">
+          <input id="cal-nominal" type="number" min="1" max="10000" step="any">
         </div>
         <div class="form-inline"><button id="cal-save" type="submit">Save spool settings</button><button id="cal-read" type="button">Read U1 tags</button></div>
       </form>
@@ -849,6 +851,7 @@ function updateLiveState(data) {
   renderReviews(data);
   renderHistory(data);
   renderSidebar(data);
+  window.desktopPaintLibraryBalances?.(data);
   const spools = data.spools || {};
   for (const row of el('spools-table').rows) {
     const spool = spools[row.dataset.spoolId];
@@ -961,6 +964,7 @@ async function loadData(snapshot = null) {
       el('cal-mode').value = cfg.identity_mode || (cfg.uid ? 'tag' : 'unverified');
       el('cal-diameter').value = cfg.diameter_mm ?? '';
       el('cal-density').value = cfg.density_g_cm3 ?? '';
+      el('cal-nominal').value = selected?.nominal_weight_g ?? '';
     };
     calSelect.onchange = loadCalibration;
     loadCalibration();
@@ -1024,7 +1028,7 @@ el('add-spool-form').addEventListener('submit', event => act(async () => {
   event.preventDefault();
   const createOptions=window.inventoryCreateOptions ? await window.inventoryCreateOptions() : {};
   if(createOptions===null)return;
-  await api('/api/spools/add', {...createOptions,name:el('new-name').value, material:el('new-mat').value, remaining_g:el('new-weight').value, color:el('new-color').value});
+  await api('/api/spools/add', {...createOptions,name:el('new-name').value, material:el('new-mat').value, remaining_g:el('new-weight').value, nominal_weight_g:el('new-nominal').value||null, color:el('new-color').value});
   event.target.reset(); el('new-color').value = ''; await loadData(); window.inventoryCreated?.();
 }));
 el('reserve-form').addEventListener('submit', event => act(async () => {

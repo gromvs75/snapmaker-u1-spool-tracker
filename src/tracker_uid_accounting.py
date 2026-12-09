@@ -381,6 +381,19 @@ class UidAccounting:
             self.db.execute('INSERT INTO uid_unlock_attempts VALUES(?,?,?,?)',(job_key,expected_version,mode,json.dumps(result)))
             return result
 
+    def last_motion_totals(self, key):
+        row = self.db.execute('SELECT totals_mg FROM uid_motion_live_usage WHERE job_key=?', (key,)).fetchone()
+        if not row:
+            return None
+        sample = json.loads(row['totals_mg'])
+        tools = {r['channel']: r['used_mg'] for r in self.db.execute(
+            'SELECT channel,used_mg FROM uid_job_tools WHERE job_key=?', (key,))}
+        if (not set(sample) <= set(tools)
+                or not any(sample.values())
+                or any(type(total) is not int or total < 0 for total in sample.values())):
+            return None
+        return {channel: max(used, sample.get(channel, 0)) for channel, used in tools.items()}
+
     def apply(self, key, sequence, totals_mg, *, state, source, basis, recovery_validator=None):
         """Atomic cumulative evidence. Cancellation requires executed usage.
 
@@ -389,7 +402,10 @@ class UidAccounting:
         """
         if type(sequence) is not int or sequence<0 or state not in ('active','completed','cancelled'):
             raise ValueError('Invalid event identity/state')
-        if basis not in ('executed_gcode','motion_estimate','completed_gcode','calculated_history') or (basis in ('completed_gcode','calculated_history') and state!='completed'):
+        stopped_sample = basis == 'last_motion_estimate'
+        if ((stopped_sample and state != 'cancelled')
+                or (not stopped_sample and basis not in ('executed_gcode','motion_estimate','completed_gcode','calculated_history'))
+                or (basis in ('completed_gcode','calculated_history') and state!='completed')):
             raise ValueError('Cancellation/progress require executed usage, not full plan')
         if not isinstance(totals_mg,dict) or any(type(v) is not int or v<0 for v in totals_mg.values()):
             raise ValueError('Expected cumulative integer milligrams per tool')
@@ -408,6 +424,13 @@ class UidAccounting:
             if j['state']!='active':
                 if j['state']==state and all(totals_mg[t['channel']]==t['used_mg'] for t in tools):return 'duplicate'
                 raise AccountingConflict('Terminal job already accounted; review changed result')
+            if stopped_sample:
+                from tracker_uid_recovery import STOPPED
+                capture = self.db.execute('SELECT history_key,history,source FROM uid_motion_captures WHERE key=?', (key,)).fetchone()
+                if (not capture or not capture['history_key'] or capture['source'] != source
+                        or json.loads(capture['history'] or '{}').get('status') not in STOPPED
+                        or totals_mg != self.last_motion_totals(key)):
+                    raise AccountingConflict('Final stop or saved motion sample unavailable')
             deltas={t['spool_id']:totals_mg[t['channel']]-t['used_mg'] for t in tools}
             if any(v<0 for v in deltas.values()):raise AccountingConflict('Cumulative counter decreased')
             recovered = basis=='calculated_history' and callable(recovery_validator)
@@ -417,7 +440,9 @@ class UidAccounting:
             invalidated = self.invalidated_channels(key)
             globally_invalid = not j['mapping_valid'] and not recovered
             for tool in tools:
-                if totals_mg[tool['channel']] == tool['used_mg']:
+                # The sample was assigned to these original spools while their
+                # identity was known. A later disconnect only fences new usage.
+                if stopped_sample or totals_mg[tool['channel']] == tool['used_mg']:
                     continue
                 channel_invalid = tool['channel'] in invalidated and (not recovered or not tool['uid'])
                 if globally_invalid or channel_invalid:

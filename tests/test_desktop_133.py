@@ -2,6 +2,7 @@ from desktop_ui_helpers import accept_graphite_confirmations, audit_dialog
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import threading
@@ -118,6 +119,7 @@ def test_published_inventory_forms_lost_response_assignment_and_exact_edits(tmp_
             page.goto(f'http://127.0.0.1:{server.server_port}/desktop')
             page.locator('#nav-spools').click();page.locator('#inventory-create').click()
             page.locator('#new-name').fill('Precision PLA');page.locator('#new-mat').fill('PLA');page.locator('#new-weight').fill('125.259')
+            page.locator('#new-nominal').fill('500')
             lost=[]
             def lose_response(route):
                 if not lost:
@@ -130,6 +132,15 @@ def test_published_inventory_forms_lost_response_assignment_and_exact_edits(tmp_
             page.wait_for_function("!document.getElementById('inventory-add-dialog').open")
             spools=owner.call('library_snapshot')['spools'];assert len(spools)==1
             sid=spools[0]['spool_id'];assert spools[0]['remaining_mg']==125259
+            assert spools[0]['details']['nominal_weight_g']==500
+            page.locator('.inventory-param-button').click()
+            page.locator('#cal-nominal').fill('750')
+            with page.expect_response('**/api/desktop/spools/calibration') as response:
+                page.locator('#cal-save').click()
+            assert response.value.ok
+            page.locator('#inventory-param-dialog').wait_for(state='hidden')
+            updated, = owner.call('library_snapshot')['spools']
+            assert updated['details']['nominal_weight_g']==750 and updated['remaining_mg']==125259
             field=page.locator('#spools-table input[type=number]');assert field.input_value()=='125.259'
             page.locator('.graphite-actions-open').click()
             page.locator('#graphite-spool-actions [data-action=balance]').click()
@@ -140,7 +151,8 @@ def test_published_inventory_forms_lost_response_assignment_and_exact_edits(tmp_
             page.wait_for_function("document.querySelector('#spools-table input').value==='124.987'")
             assert owner.call('library_snapshot')['spools'][0]['remaining_mg']==124987
             page.get_by_role('button',name='Головки T0–T3',exact=True).click()
-            page.locator('#spool-picker-slot_1').click();page.locator(f'#spool-picker-slot_1-options [data-value="{sid}"]').click()
+            page.get_by_role('combobox', name=re.compile('^T0:')).click()
+            page.get_by_role('option', name=re.compile('Precision PLA')).click()
             with page.expect_response('**/api/desktop/slots') as response:page.locator('#slots-form button[type=submit]').click()
             assert response.value.ok
             page.wait_for_function("document.querySelector('.uid-inventory-assignments').textContent.includes('Printer a · T0')")

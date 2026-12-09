@@ -44,6 +44,6 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=app_name,
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name=app_name)
 if sys.platform == 'darwin':
     app = BUNDLE(coll, name=app_name+'.app',
-        bundle_identifier='app.snapmaker.tracker.v21.candidate' if release else 'app.snapmaker.tracker.rfid.preview', icon=str(ROOT/'packaging/AppIcon.icns'),
+        bundle_identifier='app.snapmaker.tracker.v21.candidate' if release else 'app.snapmaker.tracker.live.preview', icon=str(ROOT/'packaging/AppIcon.icns'),
         version=release_version, info_plist={'LSUIElement': True, 'CFBundleVersion': release_version if release else '2.2.102',
-        'CFBundleShortVersionString': manifest['version'], 'CFBundleDisplayName': 'Snapmaker Tracker' if release else 'Tracker RFID Preview'})
+        'CFBundleShortVersionString': manifest['version'], 'CFBundleDisplayName': 'Snapmaker Tracker' if release else 'Tracker Live Preview'})

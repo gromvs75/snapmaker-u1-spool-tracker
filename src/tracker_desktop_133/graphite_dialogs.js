@@ -58,7 +58,8 @@
  const name=field(el('new-name'),'Название','Name','Name','Назва','Nombre');
  const material=field(el('new-mat'),'Материал','Material','Material','Матеріал','Material');
  const mass=field(el('new-weight'),'Остаток, г','Remaining, g','Restmenge, g','Залишок, г','Restante, g');
- const color=el('new-color-picker'),head=el('create-head-row');form.replaceChildren(name,two(material,mass),color,head,oldTitle);submit.setAttribute('form',form.id);
+ const nominal=field(el('new-nominal'),'Номинальная масса филамента, г','Nominal filament weight, g','Nenngewicht des Filaments, g','Номінальна маса філаменту, г','Peso nominal del filamento, g');
+ const color=el('new-color-picker'),head=el('create-head-row');form.replaceChildren(name,material,two(mass,nominal),color,head,oldTitle);submit.setAttribute('form',form.id);
  const addCancel=label(cancel(add),'Отмена','Cancel','Abbrechen','Скасувати','Cancelar');submit.classList.add('gd-primary');
  frame(add,title,[form],[addCancel,submit],label(node('p'),'Добавьте в библиотеку или назначьте на головку.','Add to the library or assign to a toolhead.','Zur Bibliothek hinzufügen oder einem Druckkopf zuweisen.','Додайте до бібліотеки або призначте голівці.','Añada a la biblioteca o asigne a un cabezal.'),close);
  // Comparison keeps source filters, fresh-catalog checks and local-only rename.
@@ -75,12 +76,11 @@
  const tags=el('desktop-tags-dialog'),tagClose=el('desktop-tags-close'),tagTitle=tags.querySelector('h2'),tagSave=el('desktop-tag-save'),tagRefresh=el('desktop-tags-refresh'),tagForm=tags.querySelector('form');
  tagForm.id='desktop-tag-form';tagSave.setAttribute('form',tagForm.id);tagSave.classList.add('gd-primary');
  frame(tags,tagTitle,[...tags.children].filter(n=>![tagClose,tagTitle,tagRefresh].includes(n)),[tagRefresh,el('desktop-tag-back'),el('desktop-tag-next'),tagSave],null,tagClose);
- tags.classList.add('gd-drawer');
  const ack=el('desktop-tag-ack');ack.parentElement.classList.add('gd-check');
  // No editable tag data is hidden; unavailable registration remains explained inline.
- const tagSteps=node('div',undefined,'gd-steps');tags.querySelector('.gd-body').prepend(tagSteps);
+ const tagSteps=node('div',undefined,'gd-steps');tagForm.before(tagSteps);
  for(const [i,words] of [['1',['Метка','Tag','Tag','Мітка','Etiqueta']],['2',['Катушка','Spool','Spule','Котушка','Bobina']],['3',['Привязка','Attachment','Verknüpfung','Прив’язка','Vinculación']]]){const step=node('span');step.append(node('b',i),label(node('span'),...words));tagSteps.append(step)}
- const tagState=()=>{const ready=!tagForm.hidden,confirmed=tagForm.dataset.step==='confirm';[...tagSteps.children].forEach((n,i)=>n.classList.toggle('active',i===(confirmed?2:ready?1:0)))};
+ const tagState=()=>{const ready=!tagForm.hidden,confirmed=tagForm.dataset.step==='confirm';tagSteps.hidden=!ready;[...tagSteps.children].forEach((n,i)=>n.classList.toggle('active',i===(confirmed?2:1)))};
  new MutationObserver(tagState).observe(tagForm,{attributes:true,attributeFilter:['hidden','data-step']});ack.addEventListener('input',tagState);tagState();
  // Counters are a diagnostic dialog, not a stretched block inside printer settings.
  const counters=node('dialog');counters.id='graphite-counters-dialog';document.body.append(counters);

@@ -4,7 +4,7 @@ import re
 import time
 
 from tracker_uid_accounting import AccountingConflict, mg
-from tracker_uid_library import revision
+from tracker_uid_library import nominal_weight, revision
 from tracker_printer_capabilities import can_replace_stale_uid, manual_edit_available
 
 
@@ -49,7 +49,7 @@ class DesktopInventory:
         return result
 
     def create(self,data,ctx,fleet):
-        if set(data)-{'name','remaining_g','material','color','assign_slot','expected_slot'}:
+        if set(data)-{'name','remaining_g','nominal_weight_g','material','color','assign_slot','expected_slot'}:
             raise ValueError('Неверные параметры катушки.')
         color=data.get('color') or ''
         if color and (not isinstance(color,str) or not re.fullmatch('#[0-9a-fA-F]{6}',color)):
@@ -66,7 +66,8 @@ class DesktopInventory:
             if current:self.accounting._unlock_guard(pid,current['spool_id'])
             assignment=dict(printer_id=pid,channel=ch,expected_version=current['version'] if current else '',confirmed=True)
         return self.library._create(data['name'],data['remaining_g'],fleet=fleet,
-                details=dict(material=data.get('material',''),color=color),assignment=assignment)
+                details=dict(material=data.get('material',''),color=color,
+                             nominal_weight_g=data.get('nominal_weight_g')),assignment=assignment)
 
     def edit(self,action,data,ctx):
         field='color' if action=='spools/color' else 'remaining_g'
@@ -141,7 +142,10 @@ class DesktopInventory:
 
     def parameters(self,action,data,ctx):
         field='calibration' if action=='spools/calibration' else 'archived'
-        if set(data)!={'id',field}:raise ValueError('Неверные параметры катушки.')
+        fields = {'id', field}
+        if field=='calibration' and 'nominal_weight_g' in data:
+            fields.add('nominal_weight_g')
+        if set(data)!=fields:raise ValueError('Неверные параметры катушки.')
         sid=data['id'];spool=next((s for s in ctx['spools'] if s['spool_id']==sid),None)
         if spool is None:raise ValueError('Катушка не найдена.')
         self.accounting._unlock_guard('',sid,starting=True)
@@ -160,6 +164,14 @@ class DesktopInventory:
                 raise ValueError('UID изменяется только через регистрацию наблюдённой метки.')
             clean=calibration(value)
             details[field]={k:clean[k] for k in value}
+            if 'nominal_weight_g' in data:
+                if spool['uid'] or spool['remote']:
+                    raise ValueError('Ручной номинал доступен для локальной катушки без метки.')
+                nominal = nominal_weight(data['nominal_weight_g'])
+                if nominal is None:
+                    details.pop('nominal_weight_g', None)
+                else:
+                    details['nominal_weight_g'] = nominal
         else:
             if type(data[field]) is not bool:raise ValueError('Неверный признак архива.')
             if data[field]:

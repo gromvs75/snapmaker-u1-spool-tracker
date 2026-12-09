@@ -9,7 +9,7 @@ import time
 import uuid
 from tool_mapping import physical_weights, validate_mapping
 from tracker_uid_accounting import job_key, mg
-from tracker_uid_recovery import Recovery, TERMINAL
+from tracker_uid_recovery import Recovery, STOPPED, TERMINAL
 
 
 class MotionLifecycle:
@@ -19,6 +19,7 @@ class MotionLifecycle:
         self.session = uuid.uuid4().hex
         self.forecast_observations = {}
         self.live_estimates = {}
+        self.pending_cancellations = {}
         self.recovery = Recovery(self.db)
         from tracker_uid_replacements import Replacements
         self.replacements = Replacements(self.db)
@@ -33,6 +34,9 @@ class MotionLifecycle:
             CREATE TABLE IF NOT EXISTS uid_history_capture_links (
                 capture_key TEXT PRIMARY KEY, review_key TEXT NOT NULL UNIQUE,
                 history_key TEXT NOT NULL, reason TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS uid_motion_live_usage (
+                job_key TEXT PRIMARY KEY REFERENCES uid_motion_captures(key),
+                totals_mg TEXT NOT NULL, sampled_at REAL NOT NULL);
         ''')
         # A new owner cannot certify uninterrupted motion from a previous owner.
         for row in self.db.execute("SELECT DISTINCT c.printer_id FROM uid_motion_captures c JOIN uid_jobs j ON j.job_key=c.key WHERE j.state='active'").fetchall():
@@ -137,10 +141,74 @@ class MotionLifecycle:
             self.replacements.observe(row['key'],status,self.adapter.service.fleet.snapshot())
 
     def live_usage(self, printer_id, epoch, capture_id, estimates):
+        source = self.adapter.source(epoch, capture_id)
+        previous = self.live_estimates.get(printer_id)
         if estimates is None:
+            if previous and previous[1] == source:
+                self.live_estimates.pop(printer_id, None)
+            return
+        job = self.db.execute('''SELECT c.key FROM uid_motion_captures c JOIN uid_jobs j ON j.job_key=c.key
+            WHERE c.printer_id=? AND c.source=? AND c.session=? AND j.state='active' AND j.mapping_valid=1''',
+            (printer_id, source, self.session)).fetchone()
+        if not job:
+            return
+        key = job['key']
+        tools = {row[0] for row in self.db.execute('SELECT channel FROM uid_job_tools WHERE job_key=?', (key,))}
+        invalidated = self.adapter.service.accounting.invalidated_channels(key)
+        saved = self.db.execute('SELECT totals_mg FROM uid_motion_live_usage WHERE job_key=?', (key,)).fetchone()
+        previous_channels = json.loads(saved['totals_mg']).keys() if saved else set()
+        if not estimates.keys() <= tools or invalidated & (estimates.keys() | previous_channels):
             self.live_estimates.pop(printer_id, None)
-        else:
-            self.live_estimates[printer_id] = (self.adapter.source(epoch, capture_id), estimates)
+            return
+        totals = json.dumps({channel: mg(grams) for channel, grams in estimates.items()}, sort_keys=True)
+        with self.db:
+            self.db.execute('''INSERT INTO uid_motion_live_usage VALUES(?,?,?)
+                ON CONFLICT(job_key) DO UPDATE SET totals_mg=excluded.totals_mg,sampled_at=excluded.sampled_at
+                WHERE excluded.totals_mg <> uid_motion_live_usage.totals_mg''',
+                (key, totals, time.time()))
+        self.live_estimates[printer_id] = (key, source)
+
+    def live_spool_usage(self, spools, monitors):
+        """Read in-progress usage per reserved spool while the final ledger settles."""
+        now = time.time()
+        result = {}
+        readings = self.db.execute('''SELECT j.job_key,j.printer_id,j.mapping_valid,c.filename,t.spool_id,t.channel,
+                reading.value AS used_mg,
+                MAX(0,s.remaining_mg-MAX(0,reading.value-t.used_mg)) AS remaining_mg,
+                EXISTS(SELECT 1 FROM uid_motion_review r WHERE r.job_key=j.job_key) AS needs_review,
+                EXISTS(SELECT 1 FROM uid_job_invalidated_channels i
+                    WHERE i.job_key=j.job_key AND i.channel=t.channel) AS invalidated
+            FROM uid_motion_live_usage sample JOIN uid_jobs j USING(job_key)
+            JOIN uid_motion_captures c ON c.key=j.job_key JOIN uid_job_tools t ON t.job_key=j.job_key
+            JOIN uid_spools s ON s.spool_id=t.spool_id
+            JOIN json_each(sample.totals_mg) AS reading ON reading.key=t.channel
+            WHERE j.state='active' AND reading.value>0''').fetchall()
+        if not readings:
+            return result
+        uncertain = {row[0] for row in self.db.execute(
+            "SELECT spool_id FROM uid_remote_outbox WHERE state IN ('sending','uncertain')")}
+        for job in readings:
+            key, pid = job['job_key'], job['printer_id']
+            sample = self.live_estimates.get(pid)
+            live = sample is not None and sample[0] == key
+            monitor = monitors.get(pid, {})
+            phase = monitor.get('state')
+            current = (monitor.get('connected') and monitor.get('filename') == job['filename']
+                       and 0 <= now - monitor.get('checked_at', 0) < 5)
+            if current and job['mapping_valid'] and not job['needs_review'] and phase in ('complete', 'cancelled'):
+                state = 'settling'
+            elif current and job['mapping_valid'] and phase == 'paused':
+                state = 'paused'
+            elif current and job['mapping_valid'] and live and phase == 'printing':
+                state = 'live'
+            else:
+                state = 'last'
+            sid = job['spool_id']
+            if sid in spools:
+                result[sid] = dict(printer_id=pid, tool='T'+job['channel'], used_g=job['used_mg']/1000,
+                    remaining_g=None if sid in uncertain else job['remaining_mg']/1000,
+                    state='last' if job['invalidated'] else state)
+        return result
 
     def pending_print_usage(self, printer_id, monitor, heads):
         """Estimated usage still to be booked by spool, or None if uncertain."""
@@ -221,11 +289,12 @@ class MotionLifecycle:
             rows[channel] = dict(spool_id=tool['spool_id'], planned_g=grams,
                                  pending_mg=max(0, mg(grams) - tool['used_mg']))
         observation = self.live_estimates.get(printer_id)
-        if active and observation and observation[0] == job['source']:
-            estimates = observation[1]
+        if active and observation and observation[0] == job['job_key']:
+            sample = self.db.execute('SELECT totals_mg FROM uid_motion_live_usage WHERE job_key=?', (job['job_key'],)).fetchone()
+            estimates = json.loads(sample['totals_mg']) if sample else {}
             if estimates.keys() <= rows.keys() and all(tools[ch]['used_mg'] == 0 for ch in rows):
                 for channel, row in rows.items():
-                    row['live_g'] = estimates.get(channel, 0)
+                    row['live_g'] = estimates.get(channel, 0) / 1000
         return rows or None
 
     def recovery_terminal(self, printer_id, history, status, digest):
@@ -249,6 +318,11 @@ class MotionLifecycle:
         self.live_estimates.pop(printer_id, None)
         self.replacements.gap(printer_id)
         self.adapter.observation_gap(printer_id, reason)
+        for row in self.db.execute('''SELECT c.key,c.history FROM uid_motion_captures c
+            JOIN uid_jobs j ON j.job_key=c.key WHERE c.printer_id=? AND j.state='active'
+            AND c.history IS NOT NULL''', (printer_id,)).fetchall():
+            if json.loads(row['history'])['status'] in STOPPED:
+                self._finish(row['key'])
 
     def terminal(self, printer_id, evidence):
         source = self.adapter.source(evidence['epoch'], evidence['capture_id'])
@@ -335,7 +409,7 @@ class MotionLifecycle:
                 # this exact history identity and eventually finish or cancel.
                 # Keep the original capture/placement; all continuity checks
                 # still apply. Other terminal changes remain conflicts.
-                if not (old['status']=='error' and job['status'] in ('completed','cancelled')):
+                if not (old['status']=='error' and job['status'] in STOPPED | {'completed'}):
                     results.append(self.adapter._review(row['key'], 'Terminal history changed'))
                     continue
             with self.db:
@@ -352,21 +426,53 @@ class MotionLifecycle:
         if self.db.execute('SELECT 1 FROM uid_manual_resolutions WHERE job_key=?',(key,)).fetchone():
             return {'status':'resolved_without_debit'}
         row = self.db.execute('SELECT * FROM uid_motion_captures WHERE key=?', (key,)).fetchone()
-        if not row['history'] or not row['evidence']: return {'status': 'pending'}
+        if not row['history']: return {'status': 'pending'}
         history = json.loads(row['history'])
-        if history['status'] == 'in_progress': return {'status': 'pending'}
-        if history['status']=='cancelled' and self.print_state.get(key).get('review_on_cancel'):
-            return self.adapter._review(key, 'Печать отменена после паузы или ошибки. Подтвердите расход.')
+        if history['status'] in ('in_progress', 'error'): return {'status': 'pending'}
+        stopped = history['status'] in STOPPED
+        if stopped:
+            job = self.adapter.service.accounting.job(key)
+            if job['state'] in ('completed', 'cancelled'):
+                return {'status': 'duplicate', 'totals_mg': {tool['channel']: tool['used_mg'] for tool in job['tools']}}
+            if history['status'] != 'cancelled':
+                return self._finish_last_motion(row, job)
+            if not row['evidence']:
+                now = time.monotonic()
+                first = self.pending_cancellations.setdefault(key, now)
+                if row['session'] == self.session and job['mapping_valid'] and now - first < 35:
+                    return {'status': 'pending'}
+                self.pending_cancellations.pop(key, None)
+                return self._finish_last_motion(row, job)
+        if not row['evidence']: return {'status': 'pending'}
+        self.pending_cancellations.pop(key, None)
         evidence = json.loads(row['evidence'])
         if evidence.get('terminal_state') != history['status']:
-            return self.adapter._review(key, 'Motion/history terminal states differ')
-        if self.replacements.events(key):
+            result = self.adapter._review(key, 'Motion/history terminal states differ')
+        elif self.replacements.events(key):
             try:
-                return self.recovery.finish_segments(key,evidence,self.adapter.service.accounting,self.adapter.service.fleet.snapshot())
+                result = self.recovery.finish_segments(key,evidence,self.adapter.service.accounting,self.adapter.service.fleet.snapshot())
             except (ValueError,KeyError,TypeError,IndexError) as exc:
-                return self.adapter._review(key,'Replacement: '+str(exc))
-        if row['key'] == row['history_key']:
+                result = self.adapter._review(key,'Replacement: '+str(exc))
+        elif row['key'] == row['history_key']:
             if history['status'] != 'completed':
-                return self.adapter._review(key, 'Partial observation cannot account a partial print')
-            return {'status': 'pending_calculated_completion'}
-        return self.adapter.finish(row['printer_id'], history, evidence, bound_key=key)
+                result = self.adapter._review(key, 'Partial observation cannot account a partial print')
+            else:
+                result = {'status': 'pending_calculated_completion'}
+        else:
+            result = self.adapter.finish(row['printer_id'], history, evidence, bound_key=key)
+        if stopped and result['status'] == 'review':
+            return self._finish_last_motion(row, job, result)
+        return result
+
+    def _finish_last_motion(self, row, job, fallback=None):
+        key = row['key']
+        accounting = self.adapter.service.accounting
+        totals = accounting.last_motion_totals(key)
+        if totals is None:
+            return fallback or self.adapter._review(key, 'No saved motion sample for stopped print')
+        try:
+            status = accounting.apply(key, job['last_sequence'] + 1, totals, state='cancelled',
+                                      source=row['source'], basis='last_motion_estimate')
+        except ValueError as exc:
+            return self.adapter._review(key, str(exc))
+        return {'status': status, 'totals_mg': totals}

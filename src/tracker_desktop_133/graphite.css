@@ -385,10 +385,23 @@ body.graphite{padding:0;margin:0}
 .graphite #uid-history-dialog .gd-body label input{margin:0;width:100%}
 .graphite .gd-file{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px;border:1px solid var(--border);border-radius:10px}
 .graphite .gd-file>span{flex:1;overflow-wrap:anywhere;min-width:100px;font-size:12px;color:var(--muted)}
-.graphite #desktop-tags-dialog.graphite-dialog{height:auto!important;margin:16px 16px 16px auto!important;max-height:calc(100dvh - 32px)!important;width:min(520px,calc(100vw - 32px))!important}
+.graphite #desktop-tags-dialog.graphite-dialog{height:fit-content!important;margin:auto!important;max-height:calc(100dvh - 32px)!important;width:min(580px,calc(100vw - 32px))!important}
 .graphite #desktop-tags-dialog .gd-body form label{margin:0 0 18px!important;color:var(--muted);font-size:13px}
 .graphite #desktop-tags-dialog .gd-body select{min-height:38px}
 .graphite #desktop-tags-message:empty{display:none}
+.graphite #desktop-tags-dialog .tag-selection:empty,.graphite #desktop-tags-dialog [hidden]{display:none}
+.graphite .tag-reader{display:grid;gap:12px;padding:14px;border:1px solid var(--border);border-radius:8px}
+.graphite #desktop-uid-channels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,108px),1fr));gap:8px;list-style:none;padding:0;margin:0}
+.graphite #desktop-uid-channels li{display:grid;gap:4px;padding:8px;background:#1a1e24;border-radius:6px}
+.graphite #desktop-uid-channels span,.graphite .tag-known small,.graphite .tag-linked{font-size:12px;color:var(--muted)}
+.graphite #desktop-uid-channels li[data-state="present"] span{color:#8ed2b8}
+.graphite .tag-queue button{display:block;width:100%;text-align:left;margin:4px 0}
+.graphite .tag-known>summary{cursor:pointer;padding:4px 0}
+.graphite .tag-known ul{list-style:none;margin:8px 0 0;padding:0}
+.graphite .tag-known li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:12px;padding:10px 0;border-top:1px solid var(--border)}
+.graphite .tag-known li>div{display:grid;gap:3px;overflow-wrap:anywhere}
+.graphite .tag-head{background:#2b303a;border-radius:5px;padding:3px 6px;font-size:12px}
+@media(max-width:480px){.graphite .tag-known li{grid-template-columns:auto minmax(0,1fr)}.graphite .tag-linked{grid-column:2}}
 .graphite .gd-steps{display:flex;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:18px;font-size:12px;color:var(--muted)}
 .graphite .gd-steps>span{display:flex;align-items:center;gap:6px}
 .graphite .gd-steps b{display:grid;place-items:center;width:23px;height:23px;border-radius:50%;background:#2b303a;font-weight:500}
@@ -456,3 +469,16 @@ body.graphite{padding:0;margin:0}
 .graphite-developer:focus-visible{outline:2px solid #a7baff;outline-offset:3px;border-radius:3px}
 .graphite-about-credit{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}
 .graphite-about-credit .graphite-developer{font-size:14px}
+.graphite-about-support{display:grid;gap:6px;margin-top:12px}
+.graphite-support-button{
+ display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+ min-height:40px;padding:8px 12px;border-radius:8px;
+ background:#72a4f2;color:#152339;
+ font-size:14px;font-weight:700;line-height:1.35;text-align:center;text-decoration:none;
+}
+.graphite-support-button:hover{background:#89b4f7}
+.graphite-support-button:active{background:#6297e8}
+.graphite-support-button:focus-visible{outline:2px solid #a7baff;outline-offset:3px}
+.graphite-about-support small{font-size:12px;color:var(--muted);text-align:center}
+.graphite-footer-credit{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-width:0}
+.graphite-footer-credit .graphite-support-button{min-height:32px;padding:6px 12px;font-size:12px}

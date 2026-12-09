@@ -17,6 +17,18 @@ def revision(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def nominal_weight(value):
+    if value is None or value == '':
+        return None
+    try:
+        grams = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError('Укажите номинальную массу от 1 до 10 000 г.') from exc
+    if isinstance(value, bool) or not 1 <= grams <= 10_000:
+        raise ValueError('Укажите номинальную массу от 1 до 10 000 г.')
+    return grams
+
+
 def search_items(items, query):
     terms = str(query).casefold().split()
     return [item for item in items if all(term in ' '.join(str(item.get(k) or '') for k in
@@ -275,7 +287,11 @@ class Library:
         # Validate everything before INSERT, then create + assign in one transaction.
         if not isinstance(name,str) or not name.strip() or len(name)>100:raise ValueError('Укажите имя катушки.')
         amount=mg(remaining_g);details=dict(details or {})
+        nominal = nominal_weight(details.pop('nominal_weight_g', None))
         if set(details)-{'material','color'} or any(not isinstance(v,str) or len(v)>100 for v in details.values()):raise ValueError('Неверные параметры катушки.')
+        if nominal is not None:
+            if remote: raise ValueError('Номинал связанной катушки задаётся в Spoolman.')
+            details['nominal_weight_g'] = nominal
         sid=uuid.uuid4().hex
         if remote:
             item=self.remote_item(remote['url'],remote['id'],remote['revision'])

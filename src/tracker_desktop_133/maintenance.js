@@ -32,7 +32,9 @@
  $('cal-form').addEventListener('submit',event=>{
   event.preventDefault();event.stopImmediatePropagation();act(async()=>{
    const value=id=>$(id).value.trim()===''?null:$(id).value;
-   await api('/api/spools/calibration',{id:$('cal-spool').value,calibration:{diameter_mm:value('cal-diameter'),density_g_cm3:value('cal-density')}});
+   const data={id:$('cal-spool').value,calibration:{diameter_mm:value('cal-diameter'),density_g_cm3:value('cal-density')}};
+   if(!$('cal-nominal').disabled)data.nominal_weight_g=value('cal-nominal');
+   await api('/api/spools/calibration',data);
    await loadData();window.inventoryParametersSaved?.();
   });
  },true);

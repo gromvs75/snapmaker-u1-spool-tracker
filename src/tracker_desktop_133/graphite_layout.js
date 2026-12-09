@@ -9,9 +9,24 @@
  const brand=node('div',undefined,'graphite-brand'),oldBrand=header.querySelector('.brand-text');
  header.prepend(brand);brand.append(header.querySelector('.brand-logo'),node('strong','Spool Tracker'));
  const about=node('details',undefined,'graphite-about');about.append(label(node('summary'),'О приложении','About','Über die App','Про застосунок','Acerca de'),oldBrand);
- const developerLink=()=>{const a=node('a',undefined,'graphite-developer');a.href='https://app.replixcast.com';a.target='_blank';a.rel='noopener noreferrer';return label(a,'Создано ReplixCast ↗','Made by ReplixCast ↗','Entwickelt von ReplixCast ↗','Створено ReplixCast ↗','Creado por ReplixCast ↗')};
- const credit=node('div',undefined,'graphite-about-credit');credit.append(developerLink());oldBrand.append(credit);
- document.querySelector('.graphite-footer').append(developerLink(),about);
+ function externalLink(href,className,...translations){
+  const link=node('a',undefined,className);
+  Object.assign(link,{href,target:'_blank',rel:'noopener noreferrer'});
+  return label(link,...translations);
+ }
+ const developerLink=()=>externalLink('https://app.replixcast.com','graphite-developer',
+  'Создано ReplixCast','Made by ReplixCast','Entwickelt von ReplixCast','Створено ReplixCast','Creado por ReplixCast');
+ const supportButton=()=>externalLink('https://ko-fi.com/replixcast','graphite-support-button',
+  'Поддержать на Ko-fi','Support on Ko-fi','Auf Ko-fi unterstützen',
+  'Підтримати на Ko-fi','Apoyar en Ko-fi');
+ const support=node('div',undefined,'graphite-about-support');
+ support.append(supportButton(),
+  label(node('small'),'Разовые донаты и ежемесячная поддержка','One-time donations and monthly support',
+   'Einmalige Spenden und monatliche Unterstützung','Разові донати та щомісячна підтримка','Donaciones puntuales y apoyo mensual'));
+ const credit=node('div',undefined,'graphite-about-credit');credit.append(developerLink(),support);oldBrand.append(credit);
+ const footerCredit=node('div',undefined,'graphite-footer-credit');
+ footerCredit.append(developerLink(),supportButton());
+ document.querySelector('.graphite-footer').append(footerCredit,about);
  const printerLabel=context.querySelector('label');printerLabel.classList.add('graphite-printer-label');
  // Keep the accessible label while replacing its visual text with a printer glyph.
  printerLabel.setAttribute('aria-label',printerLabel.textContent);
@@ -28,6 +43,39 @@
  inventory.querySelector('colgroup').innerHTML='<col style="width:27%"><col style="width:12%"><col style="width:15%"><col style="width:28%"><col style="width:18%">';
  const assignmentHeader=label(node('th'),'Назначение','Assignment','Zuweisung','Призначення','Asignación');el('t-th-act').before(assignmentHeader);
  const moreLabel=()=>t('Действия с катушкой','Spool actions','Spulenaktionen','Дії з котушкою','Acciones de bobina');
+ const liveAmount=value=>value.toLocaleString(currentLang,{maximumFractionDigits:2})+' '+gramUnit();
+ const liveCaption=state=>({
+  live:t('Во время печати','During print','Während des Drucks','Під час друку','Durante la impresión'),
+  paused:t('На паузе','Paused','Pausiert','На паузі','En pausa'),
+  last:t('Последний замер','Last reading','Letzte Messung','Останній замір','Última medición'),
+  settling:t('Сверяем расход','Finalizing usage','Verbrauch wird erfasst','Звіряємо витрати','Conciliando consumo'),
+ })[state];
+ function paintAmount(element,text,key){
+  if(element.textContent===text&&element.dataset.liveKey===key)return;
+  const animate=key&&element.dataset.liveKey===key&&element.textContent!==text;
+  element.textContent=text;
+  element.dataset.liveKey=key;
+  if(animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+   element.animate([{opacity:.55,transform:'translateY(2px)'},{opacity:1,transform:'translateY(0)'}],{duration:280,easing:'ease-out'});
+  }
+ }
+ window.desktopLiveSpoolDisplay={liveAmount,liveCaption,paintAmount};
+
+ function paintLibraryBalance(row,spool,live){
+  const {value,caption}=row.liveSpoolBalance;
+  const projection=live&&Number.isFinite(live.remaining_g);
+  row.dataset.liveState=projection?live.state:'';
+  paintAmount(value,projection?'≈ '+liveAmount(live.remaining_g):displayGrams(spool.remaining_g)+' '+gramUnit(),
+   projection&&live.state==='live'?live.printer_id+':'+live.tool+'|'+currentLang:'');
+  caption.textContent=projection?live.tool+' · '+liveCaption(live.state):'';
+  caption.hidden=!projection;
+ }
+ window.desktopPaintLibraryBalances=data=>{
+  for(const row of el('spools-table').rows){
+   const sid=row.dataset.spoolId,spool=data.spools?.[sid];
+   if(spool&&row.liveSpoolBalance)paintLibraryBalance(row,spool,data.live_spools?.[sid]);
+  }
+ };
  function library(data){
   for(const row of el('spools-table').rows){
    if(row.dataset.graphiteLayout)continue;row.dataset.graphiteLayout='true';
@@ -46,11 +94,14 @@
    if(exact)storage.append(exact);
    for(const child of [...actions.children])if(child!==params)storage.append(child);
    const color=name.querySelector('.color-picker');if(color)storage.append(color);
-   balance.replaceChildren(node('span',displayGrams(spool.remaining_g)+' '+gramUnit(),'graphite-balance'),storage);
+   const value=node('span',undefined,'graphite-balance'),caption=node('small',undefined,'graphite-live-caption');
+   row.liveSpoolBalance={value,caption};
+   balance.replaceChildren(value,caption,storage);
    const more=node('button','…','graphite-actions-open');more.type='button';more.setAttribute('aria-label',moreLabel()+' · '+spool.name);
    more.onclick=()=>window.graphiteSpoolActions(row,spool,params);
    actions.replaceChildren();const group=node('div',undefined,'graphite-row-actions');group.append(params,more);actions.append(group);
   }
+  window.desktopPaintLibraryBalances(data);
  }
  // Printer form: every moved button keeps its form ownership and listener.
  const form=el('printer-form'),connection=node('section',undefined,'graphite-connection-section'),connectionHeading=node('div',undefined,'graphite-connection-heading');

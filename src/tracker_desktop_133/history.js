@@ -17,7 +17,10 @@
   label.append(node('span',name||spool?.name||id||'—'));return label;
  }
  const measured=d=>d.usage_proposal?.basis==='observed_motion_estimate';
- const usageCaption=d=>measured(d)?text('Отслежено','Tracked','Erfasst','Відстежено','Registrado'):text('Оценка расхода','Estimated usage','Geschätzter Verbrauch','Оцінка витрат','Consumo estimado');
+ const usageCaption=d=>{
+  if(d.usage_proposal?.basis==='last_motion_estimate')return text('Последнее измерение','Last measurement','Letzte Messung','Останнє вимірювання','Última medición');
+  return measured(d)?text('Отслежено','Tracked','Erfasst','Відстежено','Registrado'):text('Оценка расхода','Estimated usage','Geschätzter Verbrauch','Оцінка витрат','Consumo estimado');
+ };
  const base=renderHistory;
  const dialog=document.createElement('dialog');dialog.id='uid-history-dialog';dialog.className='inventory-dialog';document.body.append(dialog);
  let busy=false;

@@ -131,18 +131,62 @@ def test_dashboard_live_http_states_cards_languages_and_layout(tmp_path):
                 expect(sources.locator('[data-source=connection]')).to_contain_text('есть связь')
                 expect(sources.locator('[data-source=head] .dash-source-badge')).to_have_text('T1')
                 expect(sources.locator('[data-source=spoolman]')).to_contain_text('не настроен')
+                original_channels = fleet['channels']
+                fleet['channels'] = {str(i): dict(state='stale', uid=None, age_seconds=420) for i in range(4)}
+                rfid = sources.locator('[data-source=rfid]')
+                expect(rfid.locator('.dash-source-badge')).to_have_text('последнее чтение')
+                expect(rfid.locator('.dash-source-badge')).to_have_attribute('data-tone','neutral')
+                expect(rfid.locator('.dash-source-short')).to_contain_text('КЭШ · 7м')
+                heads.nth(1).locator('.dash-status-button').first.click()
+                tags = page.locator('#desktop-tags-dialog')
+                expect(tags.locator('#desktop-uid-channels > li')).to_have_count(4)
+                expect(tags.locator('.gd-steps')).to_be_hidden()
+                expect(tags.locator('.tag-queue')).to_contain_text('Новых меток нет.')
+                assert tags.bounding_box()['height'] < 650
+                tags.screenshot(path=str(out/'rfid-registration.png'))
+                tags.locator('.gd-close').click()
+                fleet['channels']['3'] = dict(state='unreadable', uid=None)
+                expect(rfid.locator('.dash-source-badge')).to_have_text('нужна проверка')
+                fleet['channels'] = original_channels
+                expect(rfid.locator('.dash-source-badge')).to_have_text('готов')
                 sources.locator('[data-source=rfid] summary').click()
                 page.wait_for_timeout(1200)
                 assert sources.locator('[data-source=rfid]').get_attribute('open') is not None
                 sources.locator('[data-source=rfid] summary').click()
                 page.screenshot(path=str(out/'printing.png'),full_page=True)
-                for lang in ('en','de','uk','es','ru'):
+                about=page.locator('.graphite-about')
+                support=about.locator('.graphite-about-support')
+                support_button=support.locator('.graphite-support-button')
+                footer=page.locator('.graphite-footer')
+                footer_credit=footer.locator('.graphite-footer-credit')
+                footer_button=footer_credit.locator('.graphite-support-button')
+                expect(support_button).to_have_attribute('href','https://ko-fi.com/replixcast')
+                expect(support_button).to_have_attribute('target','_blank')
+                expect(footer_button).to_have_attribute('href','https://ko-fi.com/replixcast')
+                expect(footer_button).to_have_attribute('target','_blank')
+                for lang, support_label, support_caption in (
+                    ('en','Support on Ko-fi','One-time donations and monthly support'),
+                    ('de','Auf Ko-fi unterstützen','Einmalige Spenden und monatliche Unterstützung'),
+                    ('uk','Підтримати на Ko-fi','Разові донати та щомісячна підтримка'),
+                    ('es','Apoyar en Ko-fi','Donaciones puntuales y apoyo mensual'),
+                    ('ru','Поддержать на Ko-fi','Разовые донаты и ежемесячная поддержка'),
+                ):
                     page.locator('#lang-picker').select_option(lang)
                     page.wait_for_function('(lang)=>currentLang===lang',arg=lang)
                     expect(page.locator('.dash-percent')).to_have_text('62%')
+                    expect(footer_button).to_be_visible()
+                    expect(footer_button).to_have_accessible_name(support_label)
+                    about.locator('summary').click()
+                    expect(support_button).to_be_visible()
+                    expect(support_button).to_have_accessible_name(support_label)
+                    expect(support.locator('small')).to_have_text(support_caption)
+                    for credit in (footer_credit.locator('.graphite-developer'),about.locator('.graphite-developer')):
+                        assert '↗' not in credit.text_content()
+                    about.locator('summary').click()
                     for width in (1280,960,700,390):
                         page.set_viewport_size(dict(width=width,height=1050))
                         assert page.locator('#view-overview').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
+                        assert footer.evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
                         for i in range(4):assert heads.nth(i).evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
                 page.screenshot(path=str(out/'narrow.png'),full_page=True);page.set_viewport_size(dict(width=1280,height=1050))
                 remote['state']='paused'

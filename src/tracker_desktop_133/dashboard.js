@@ -66,6 +66,31 @@
   if(channel.state==='present')return spool&&data.slot_status?.[String(ch+1)]==='recognized'?t('RFID · распознана','RFID · recognized','RFID · erkannt','RFID · розпізнана','RFID · reconocida'):t('RFID · подтвердите метку','RFID · confirm tag','RFID · Tag bestätigen','RFID · підтвердьте мітку','RFID · confirme etiqueta');
   return ({absent:t('RFID · нет метки','RFID · no tag','RFID · kein Tag','RFID · немає мітки','RFID · sin etiqueta'),unreadable:t('RFID · ошибка чтения','RFID · read error','RFID · Lesefehler','RFID · помилка читання','RFID · error de lectura'),stale:t('RFID · данные устарели','RFID · stale data','RFID · Daten veraltet','RFID · дані застаріли','RFID · datos obsoletos'),conflict:t('RFID · конфликт меток','RFID · tag conflict','RFID · Tag-Konflikt','RFID · конфлікт міток','RFID · conflicto de etiquetas')})[channel.state]||t('RFID · проверяем','RFID · checking','RFID · wird geprüft','RFID · перевіряємо','RFID · comprobando');
  }
+ const {liveAmount,liveCaption,paintAmount}=window.desktopLiveSpoolDisplay;
+ function paintHeadBalance(head,remaining,total,live){
+  const {amount,meter,fill,note,percentage,usage}=head.spoolBalance;
+  const projected=live&&known(live.remaining_g);
+  const value=projected?live.remaining_g:remaining;
+  const animationKey=live?.state==='live'?live.printer_id+'|'+live.tool+'|'+currentLang:'';
+  head.dataset.liveState=projected?live.state:'';
+  paintAmount(amount,value===null?words.balance():projected?'≈ '+liveAmount(value):displayGrams(value)+' '+gramUnit(),projected?animationKey:'');
+  if(fill){
+   const ratio=Math.min(1,value/total);
+   fill.style.width=ratio*100+'%';
+   meter.classList.toggle('is-low',ratio<=.1);
+   meter.setAttribute('aria-valuenow',String(Math.min(total,value)));
+   percentage.textContent=ratio.toLocaleString(currentLang,{style:'percent',maximumFractionDigits:1});
+  }
+  percentage.hidden=!projected||!fill;
+  const caption=projected&&liveCaption(live.state);
+  note.textContent=caption||(remaining===null?'':total===null?t('Номинальная масса неизвестна','Nominal weight unknown','Nenngewicht unbekannt','Номінальна маса невідома','Peso nominal desconocido'):t('Остаток по учёту','Tracked remaining','Erfasste Restmenge','Залишок за обліком','Saldo registrado'));
+  usage.hidden=!live;
+  if(live){
+   paintAmount(usage.querySelector('strong'),'≈ '+liveAmount(live.used_g),animationKey);
+  }else{
+   usage.querySelector('strong').dataset.liveKey='';
+  }
+ }
  let forecastPrinter=null, forecastRows=new Map();
  function heads(data){
   const m=data.monitor||{},age=Date.now()/1000-m.checked_at;
@@ -75,14 +100,21 @@
    const sid=data.slots?.[String(i+1)],spool=data.spools?.[sid],channel=data.uid_channels?.[data.selected_printer]?.channels?.[String(i)],tag=channel?.tag;
    const active=m.connected&&age>=-5&&age<5&&m.state==='printing'&&m.active_head===i;
    const tool='T'+i;
+   const sample=data.live_spools?.[sid];
+   const live=sample?.printer_id===data.selected_printer&&sample?.tool===tool?sample:null;
+   const remaining=known(spool?.remaining_g)?spool.remaining_g:null;
+   const capacity=spool?.rfid?.nominal_weight_g??spool?.nominal_weight_g;
+   const total=known(capacity)&&capacity>0?capacity:null;
    const row=printing?currentRows.get(tool):data.selected_printer===forecastPrinter?forecastRows.get(tool):null;
    const orca=row?.mapping_source==='orca';
-   const estimate=(spool&&row?.spool_id===sid)||(orca&&!spool&&!row.spool_id)?row:null;
+   const estimate=(spool&&row?.spool_id===sid)||(orca&&!spool&&!row.spool_id)
+    ?{used:row.used,after:row.after,unknown:row.unknown,enough:row.enough,deficit:row.deficit}:null;
    const usageLabel=printing?t('По G-code','G-code estimate','Laut G-Code','За G-code','Según G-code'):
     orca?t('По назначениям Orca','Orca assignment','Orca-Zuordnung','За призначенням Orca','Asignación de Orca'):
     t('Прогноз нарезки','Slice forecast','Slicing-Prognose','Прогноз нарізки','Previsión de laminado');
    const signature=JSON.stringify([estimate,estimate&&usageLabel,spool,channel?.state,channel?.uid,channel?.tag,data.slot_status?.[String(i+1)],rfid(data,i,spool),active,currentLang]);
-   if(head.dataset.dashboard===signature)return;head.dataset.dashboard=signature;
+   if(head.dataset.dashboard===signature){paintHeadBalance(head,remaining,total,live);return}
+   head.dataset.dashboard=signature;
    head.classList.toggle('selected-head',active);
    const color=spool?.color||(tag?.color?'#'+tag.color:null),safe=validColor(color)?color:null;
    const stripe=node('div',undefined,'dash-head-stripe'),id=node('strong','T'+i);stripe.append(id);
@@ -90,37 +122,39 @@
    if(active)stripe.append(node('span',t('● Печатает','● Printing','● Druckt','● Друкує','● Imprimiendo'),'dash-active'));
    const info=node('div',undefined,'dash-spool-info'),art=node('span',undefined,'dash-spool-art'),copy=node('div');art.append(window.trackerSpoolArt(safe));
    copy.append(node('strong',spool?.material||tag?.material||'—'),node('span',spool?.name||t('Катушка не назначена','No spool assigned','Keine Spule zugewiesen','Котушку не призначено','Sin bobina asignada')));info.append(art,copy);
-   const balance=node('div',undefined,'dash-balance'),remaining=known(spool?.remaining_g)?spool.remaining_g:null;
-   const capacity=spool?.rfid?.nominal_weight_g??spool?.nominal_weight_g;
-   const total=known(capacity)&&capacity>0?capacity:null;
-   balance.append(node('strong',remaining===null?words.balance():displayGrams(remaining)+' '+gramUnit(),'head-remaining'));
+   const balance=node('div',undefined,'dash-balance'),amount=node('strong',undefined,'head-remaining');
+   const percentage=node('span',undefined,'dash-live-percent');
+   balance.append(amount);
    if(total!==null)balance.append(node('span',' / '+displayGrams(total)+' '+gramUnit()));
+   balance.append(percentage);
    const meter=node('div',undefined,'dash-balance-track');
-   if(remaining!==null&&total!==null){const fill=node('span');fill.style.width=Math.max(0,Math.min(100,remaining/total*100))+'%';meter.append(fill);meter.classList.toggle('is-low',remaining/total<=.1);meter.setAttribute('role','meter');meter.setAttribute('aria-label',t('Остаток катушки','Spool remaining','Spulenrest','Залишок котушки','Saldo de bobina'));meter.setAttribute('aria-valuemin','0');meter.setAttribute('aria-valuemax',String(total));meter.setAttribute('aria-valuenow',String(Math.min(total,remaining)))}else meter.classList.add('is-unknown');
-   const note=node('small',remaining===null?'':total===null?t('Номинальная масса неизвестна','Nominal weight unknown','Nenngewicht unbekannt','Номінальна маса невідома','Peso nominal desconocido'):t('Остаток по учёту','Tracked remaining','Erfasste Restmenge','Залишок за обліком','Saldo registrado'),'dash-balance-note');
+   let fill=null;
+   if(remaining!==null&&total!==null){
+    fill=node('span');meter.append(fill);
+    meter.setAttribute('role','meter');
+    meter.setAttribute('aria-label',t('Остаток катушки','Spool remaining','Spulenrest','Залишок котушки','Saldo de bobina'));
+    meter.setAttribute('aria-valuemin','0');meter.setAttribute('aria-valuemax',String(total));
+   }else meter.classList.add('is-unknown');
+   const note=node('small',undefined,'dash-balance-note');
+   const usage=node('div',undefined,'dash-live-usage');
+   usage.append(node('small',t('Расход за печать','Used this print','Verbrauch dieses Drucks','Витрати за друк','Consumo de esta impresión')),node('strong'));
    const statuses=node('div',undefined,'dash-head-status'),tagButton=node('button',rfid(data,i,spool),'dash-status-button');tagButton.type='button';tagButton.onclick=()=>el('desktop-tags-open').click();statuses.append(tagButton);
    const sm=spool?.spoolman,smButton=node('button',sm?'Spoolman #'+sm.id+(spool.pending_deliveries?' · '+t('очередь','pending','ausstehend','черга','pendiente')+' '+spool.pending_deliveries:' · '+t('привязана','linked','verknüpft','прив’язана','vinculada')):spool?t('Локальный учёт','Local tracking','Lokale Erfassung','Локальний облік','Registro local'):t('Spoolman · не привязана','Spoolman · not linked','Spoolman · nicht verknüpft','Spoolman · не прив’язана','Spoolman · sin vincular'),'dash-status-button');
    smButton.type='button';smButton.onclick=()=>{el('nav-settings').click();document.querySelector('[data-settings-section=spoolman]').click()};statuses.append(smButton);
    if(spool&& !['recognized','manual_confirmed'].includes(data.slot_status?.[String(i+1)]))statuses.append(node('small',t('Назначение требует проверки','Assignment needs review','Zuordnung prüfen','Призначення потребує перевірки','Revise la asignación'),'dash-warning'));
-   const children=[stripe,info,balance,meter,note];
-   if(estimate&&known(estimate.live_used)&&Number.isFinite(estimate.live_remaining)){
-    const live=node('div',undefined,'dash-head-forecast');
-    const used=t('Расход сейчас ≈','Used so far ≈','Bisher verbraucht ≈','Витрати зараз ≈','Consumo actual ≈');
-    const left=t('Остаток сейчас ≈','Remaining now ≈','Aktueller Rest ≈','Поточний залишок ≈','Saldo actual ≈');
-    live.append(node('small',used+' '+displayGrams(estimate.live_used)+' '+gramUnit()),
-                node('strong',left+' '+displayGrams(Math.max(0,estimate.live_remaining))+' '+gramUnit()));
-    children.push(live);
-   }
+   const children=[stripe,info,balance,meter,note,usage];
    if(estimate){
     const used=usageLabel+' '+estimate.used.toLocaleString(currentLang,{maximumFractionDigits:3})+' '+gramUnit();
     const result=estimate.unknown?spool?words.balance():
      t('Назначьте катушку','Assign a spool','Spule zuweisen','Призначте котушку','Asigne una bobina'):estimate.enough
      ? (printing?t('После текущей печати ≈','After this print ≈','Nach diesem Druck ≈','Після поточного друку ≈','Tras esta impresión ≈'):t('Если напечатать ≈','If printed ≈','Bei erneutem Druck ≈','Якщо надрукувати ≈','Si se imprime ≈'))+' '+displayGrams(estimate.after)+' '+gramUnit()
      : t('Не хватает с резервом','Short with reserve','Fehlt mit Reserve','Не вистачає із запасом','Falta con reserva')+' '+displayGrams(estimate.deficit)+' '+gramUnit();
-    const preview=node('div',undefined,'dash-head-forecast '+(estimate.unknown?'unknown':estimate.enough?'ok':'shortage'));
-    preview.append(node('small',used),node('strong',result));
-    children.push(preview);
+    const forecast=node('div',undefined,'dash-head-forecast '+(estimate.unknown?'unknown':estimate.enough?'ok':'shortage'));
+    forecast.append(node('small',used),node('strong',result));
+    children.push(forecast);
    }
+   head.spoolBalance={amount,meter,fill,note,percentage,usage};
+   paintHeadBalance(head,remaining,total,live);
    head.replaceChildren(...children,statuses);
   });
  }

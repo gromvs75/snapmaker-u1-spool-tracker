@@ -78,7 +78,8 @@
  // Rebuild only the presentation around the original calibration form.
  const params=el('inventory-param-dialog'),form=el('cal-form'),save=el('cal-save'),oldTitle=el('cal-title'),help=el('cal-help');
  const hidden=node('div');hidden.hidden=true;hidden.append(el('cal-spool'),el('cal-mode'),el('cal-uid'),oldTitle,help,el('cal-read'),el('cal-tags'));
- const diameter=el('cal-diameter'),density=el('cal-density');hidden.append(diameter,density,save);form.replaceChildren(hidden);save.setAttribute('form','cal-form');
+ const diameter=el('cal-diameter'),density=el('cal-density'),nominal=el('cal-nominal');
+ hidden.append(diameter,density,nominal,save);form.replaceChildren(hidden);save.setAttribute('form','cal-form');
  window.inventoryParameters=id=>{
   el('cal-spool').value=id;el('cal-spool').onchange?.();const s=desktopFormData.spools[id];if(!s)return;
   const {body,footer:foot}=shell(params,words.params(),context(s));body.append(form);
@@ -87,6 +88,9 @@
   const tag=node('div',undefined,'gs-tag'),copy=node('div');copy.append(node('h3',t('Метка катушки','Spool tag','Spulen-Tag','Мітка котушки','Etiqueta de bobina')),node(s.uid?'code':'span',s.uid||t('Метка не привязана','No tag attached','Kein Tag verknüpft','Мітку не прив’язано','Sin etiqueta vinculada')));
   tag.append(copy,button('RFID / UID',()=>{params.close();el('desktop-tags-open').click()},'gs-secondary'));
   form.replaceChildren(hidden,info,pair(field(t('Диаметр, мм','Diameter, mm','Durchmesser, mm','Діаметр, мм','Diámetro, mm'),diameter),field(t('Плотность, г/см³','Density, g/cm³','Dichte, g/cm³','Густина, г/см³','Densidad, g/cm³'),density)),tag,node('p',t('Расход по движению — расчётная оценка, а не измерение весами.','Motion-based usage is an estimate, not a scale measurement.','Bewegungsbasierter Verbrauch ist eine Schätzung, keine Waagenmessung.','Витрата за рухом — розрахункова оцінка, а не вимірювання вагами.','El consumo por movimiento es una estimación, no una medición con báscula.'),'subtitle'));
+  nominal.disabled=!!s.uid||!!s.spoolman;
+  if(nominal.disabled)hidden.append(nominal);
+  else tag.before(field(t('Номинальная масса филамента, г','Nominal filament weight, g','Nenngewicht des Filaments, g','Номінальна маса філаменту, г','Peso nominal del filamento, g'),nominal));
   footer(params,foot,save);save.classList.add('gs-primary');open(params);diameter.focus();
  };
  // Called from the existing transfer handler, retaining its request/retry closure.

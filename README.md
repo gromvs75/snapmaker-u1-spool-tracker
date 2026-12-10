@@ -4,7 +4,7 @@
 
 2.2.4 shows live filament use and spool balances, keeps track of recorded usage when a print is interrupted, and improves the RFID status and registration.
 
-[![Snapmaker U1 Spool Tracker 2.2.1 — NFC/RFID, macOS and Windows; RFID module downloads separately](docs/releases/assets/2.2.1/cover-en.png)](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/v2.2.1)
+[![Snapmaker U1 Spool Tracker for macOS and Windows showing filament balances for four print heads. The RFID module is a separate download.](docs/releases/assets/spool-tracker-cover-en.png)](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/latest)
 
 Track filament, spool balances and print history across multiple Snapmaker U1 printers in one shared library. Manual tracking works without a printer module; NFC/RFID adds automatic spool discovery and assignment when the U1 confirms filament feeding. Spoolman is optional.
 

@@ -4,6 +4,7 @@
  const nameLabel=node('label'),name=node('input');name.id='desktop-printer-name';name.maxLength=100;nameLabel.style.cssText='display:flex;align-items:center;gap:12px;margin-bottom:14px';nameLabel.append(name);form.prepend(nameLabel);
  const add=node('button'),toggle=node('button'),message=node('p');add.type=toggle.type='button';add.id='desktop-printer-add';toggle.id='desktop-connections-toggle';message.id='desktop-connections-message';message.className='subtitle';
  el('desktop-printer-connection').after(add);form.querySelector('.printer-actions').append(toggle);form.append(message);
+ const cancel=node('button',undefined,'subtle');cancel.type='button';cancel.id='desktop-printer-cancel';cancel.hidden=true;form.querySelector('.printer-actions').append(cancel);
  const style=node('style');style.textContent='#desktop-printer-context button{padding:7px 12px;font-size:13px;line-height:1.3;border-radius:8px;background:var(--input);border:1px solid var(--border);margin:0;white-space:normal} #view-settings .printer-actions button{padding:8px 12px;font-size:14px;line-height:1.4;border-radius:8px}';document.body.append(style);
  // Connection lifecycle is explicit. Saving a URL never starts a collector.
  el('printer-enabled').closest('label').hidden=true;
@@ -14,7 +15,10 @@
   const draftValues=draft?draftFields.map(field=>field.value):null;
   base(d);data=d;const p=d.printers.find(p=>p.id===d.selected_printer);
   nameLabel.firstChild?.nodeType===3&&nameLabel.firstChild.remove();nameLabel.prepend(document.createTextNode(t('Имя принтера','Printer name','Druckername','Назва принтера','Nombre de impresora')));name.value=p?.name||'';
-  if(p){const u=new URL(p.url);host.value=u.protocol==='http:'&&(!u.pathname||u.pathname==='/')?u.hostname:p.url;port.value=u.port||(u.protocol==='https:'?443:80)}
+  if(p){const u=new URL(p.url);host.value=u.protocol==='http:'&&(!u.pathname||u.pathname==='/')?u.hostname:p.url;port.value=u.port||(u.protocol==='https:'?443:80)}else{host.value='';port.value=7125}
+  if(!draft)guard.value=d.guard_modes?.[d.selected_printer]||'warn';
+  cancel.hidden=!draft;cancel.disabled=busy;
+  cancel.textContent=t('Отменить добавление','Cancel adding printer','Hinzufügen abbrechen','Скасувати додавання','Cancelar nueva impresora');
   if(draftValues)draftFields.forEach((field,index)=>field.value=draftValues[index]);
   add.textContent=t('Добавить принтер','Add printer','Drucker hinzufügen','Додати принтер','Añadir impresora');
   toggle.textContent=d.connections?.connected?t('Остановить подключения','Stop connections','Verbindungen stoppen','Зупинити підключення','Detener conexiones'):t('Подключить принтеры','Connect printers','Drucker verbinden','Підключити принтери','Conectar impresoras');
@@ -23,9 +27,9 @@
   if(!draft)message.textContent=t('Подключения запускаются кнопкой и останавливаются при перезапуске. Пока они активны, новые принтеры подключаются при сохранении.','Use Connect to start. Connections stop on restart. While active, new printers connect when saved.','Mit „Verbinden“ starten. Beim Neustart werden die Verbindungen gestoppt. Weitere Drucker verbinden sich währenddessen beim Speichern.','Запустіть підключення кнопкою. Після перезапуску вони зупиняються. Поки вони активні, нові принтери підключаються після збереження.','Usa Conectar para iniciar. Las conexiones se detienen al reiniciar. Mientras están activas, las nuevas impresoras se conectan al guardarlas.');
  };
  const url=()=>{const host=el('printer-host').value.trim();return host.includes('://')?host:'http://'+(host.includes(':')&&!host.startsWith('[')?'['+host+']':host)+':'+Number(el('printer-port').value)};
- add.onclick=()=>{el('nav-settings').click();document.querySelector('[data-settings-section=printer]').click();draft=true;name.value='';host.value='';port.value=7125;guard.value='warn';name.focus();message.textContent=t('Новый принтер. Заполните адрес и сохраните.','New printer. Enter its address and save.','Neuer Drucker. Adresse eingeben und speichern.','Новий принтер. Введіть адресу та збережіть.','Nueva impresora. Introduzca la dirección y guarde.')};
- el('desktop-printer-picker').addEventListener('change',()=>{draft=false},true);
- async function work(fn){if(busy)return;busy=true;toggle.disabled=add.disabled=true;try{await fn()}catch(e){message.textContent=e.message}finally{busy=false;toggle.disabled=!data?.connections||!data?.printers.length;add.disabled=false}}
+ add.onclick=()=>{el('nav-settings').click();document.querySelector('[data-settings-section=printer]').click();draft=true;cancel.hidden=false;name.value='';host.value='';port.value=7125;guard.value='warn';name.focus();message.textContent=t('Новый принтер. Заполните адрес и сохраните.','New printer. Enter its address and save.','Neuer Drucker. Adresse eingeben und speichern.','Новий принтер. Введіть адресу та збережіть.','Nueva impresora. Introduzca la dirección y guarde.')};
+ el('desktop-printer-picker').addEventListener('change',()=>{draft=false;cancel.hidden=true},true);
+ async function work(fn){if(busy)return;busy=true;toggle.disabled=add.disabled=cancel.disabled=true;try{await fn()}catch(e){message.textContent=e.message}finally{busy=false;toggle.disabled=!data?.connections||!data?.printers.length;add.disabled=false;cancel.disabled=false}}
  form.addEventListener('submit',e=>{e.preventDefault();e.stopImmediatePropagation();work(async()=>{
   const connected=data.connections?.connected;
   if(connected&&!draft)throw Error(t('Сначала остановите подключения.','Stop connections first.','Zuerst Verbindungen stoppen.','Спочатку зупиніть підключення.','Detenga primero las conexiones.'));
@@ -47,6 +51,15 @@
   el('printer-port').value=7125;
   clearProbe();
   probe.click();
+ };
+ cancel.onclick=()=>{
+  if(busy||!draft)return;
+  work(async()=>{
+   draft=false;clearProbe();
+   // Reload the saved selection without a save/connect/disconnect request.
+   await loadData();
+   (data.selected_printer?name:add).focus();
+  });
  };
  add.addEventListener('click',clearProbe);
  for(const id of ['printer-host','printer-port','desktop-printer-picker'])el(id).addEventListener(id==='desktop-printer-picker'?'change':'input',clearProbe);

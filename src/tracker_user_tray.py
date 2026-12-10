@@ -7,44 +7,63 @@ from datetime import datetime
 LOGGER = logging.getLogger('tracker20')
 
 
-def grams(value, digits=1):
-    return f'{value:.{digits}f}'.replace('.',',')+' г'
+from tracker_tray_locale import grams, labels, normalize
 
 
-def tray_model(snapshot):
+def tray_model(snapshot, language="ru"):
+    language = normalize(language)
+    text = labels(language)
+    from tracker_forecast_labels import TEXT
+    split = TEXT[language]
+    def weight(value, digits=1):
+        return grams(value, digits, language)
     printer=snapshot.get('printers',{}).get(snapshot.get('selected_printer'),{})
     entry=next((e for e in printer.get('entries',snapshot.get('entries',[])) if e['source']==printer.get('latest', snapshot.get('latest'))),None)
     materials = entry['materials'] if entry and not snapshot.get('error') else []
-    label = 'Ожидаем нарезку Snorca'
+    label = text['waiting']
     mapping = ''
     status = entry['status'] if materials else 'unknown'
     if materials:
-        estimate = {'ok': '✓ По прогнозу хватает', 'shortage': '✕ По прогнозу не хватает',
-                    'unknown': 'Нужно сверить головки или остатки'}[status]
-        label = estimate + ' · Расход ' + grams(sum(m['grams'] for m in materials), 2)
-        mapping = ('Ожидаем назначения из Orca' if entry.get('mapping_source') == 'orca_pending'
-                   else 'Уточните головки в окне подготовки Orca' if entry['requires_mapping']
-                   else 'Расход текущей печати пока неизвестен' if entry.get('active_print_unknown')
-                   else 'С учётом текущей печати' if entry.get('includes_active_print')
-                   else 'По назначениям Orca' if entry.get('mapping_source') == 'orca'
-                   else 'По нарезке · исходные головки')
+        estimate = {'ok': text['enough'], 'shortage': text['shortage'],
+                    'unknown': text['unknown']}[status]
+        label = estimate + ' · ' + text['usage'] + ' ' + weight(sum(m['grams'] for m in materials), 2)
+        mapping = (text['pending'] if entry.get('mapping_source') == 'orca_pending'
+                   else text['mapping'] if entry['requires_mapping']
+                   else text['active_unknown'] if entry.get('active_print_unknown')
+                   else text['active'] if entry.get('includes_active_print')
+                   else text['orca'] if entry.get('mapping_source') == 'orca'
+                   else text['slice'])
     if entry:
-        if not materials:label='Нет данных о расходе материала'
-        label+=' · '+('Стол '+str(entry['plate']) if entry.get('plate') else 'Стол не определён')+' · '+datetime.fromtimestamp(entry['completed_at_ns']/1e9).strftime('%d.%m %H:%M')
+        if not materials:label=text['no_usage']
+        label+=' · '+(text['plate'] + ' '+str(entry['plate']) if entry.get('plate') else text['no_plate'])+' · '+datetime.fromtimestamp(entry['completed_at_ns']/1e9).strftime('%d.%m %H:%M')
     rows = {row['channel']: row for row in entry['rows']} if materials else {}
+    context=printer.get('current_print',{})
+    active=context.get('active',False)
+    current_rows={r['channel']:r for r in context.get('rows',[])}
+    inventory_heads=[]
     heads=[]
     for i in range(4):
         head=printer.get('heads',[{}]*4)[i];spool=head.get('spool')
-        title=f'T{i} · '+(spool['name']+' — '+grams(spool['remaining_mg']/1000) if spool else 'Не назначена')
+        title=f'T{i} · '+(spool['name']+' — '+weight(spool['remaining_mg']/1000) if spool else text['unassigned'])
+        current = current_rows.get(str(i))
+        inventory_title=title
+        if active and current:
+            if current.get('live_remaining') is not None:
+                inventory_title=f'T{i} · '+spool['name']+' · '+split['now' if current.get('live_state') in ('live','paused') else 'last']+' '+weight(current['live_remaining'],2)
+            inventory_title+=' · '+(split['current_after']+' '+weight(current['after'],2) if current.get('after') is not None else split['unknown'])
+        inventory_heads.append(dict(title=inventory_title,color=(spool.get('details',{}).get('color') or None) if spool else None,status=None))
         row = rows.get(str(i))
+        if row and active:
+            title=f'T{i} · '+(spool['name'] if spool else text['unassigned'])
         if row:
-            title += ' · Нужно ' + grams(row['used'], 2)
+            title += ' · ' + (split['needed'] if active else text['needed']) + ' ' + weight(row['used'], 2)
             if row['unknown']:
-                title += ' · Сверьте остаток'
+                title += ' · ' + (split['unknown'] if row.get('reason')=='active_usage_unknown' else split['balance'])
             elif row['enough']:
-                title += ' · После ≈ ' + grams(row['after'], 2)
+                title += ' · ' + (split['next_after'] if active else text['after']) + ' ' + weight(row['after'], 2)
             else:
-                title += ' · Не хватает с резервом ' + grams(row['deficit'], 2)
+                title += ' · ' + text['deficit'] + ' ' + weight(row['deficit'], 2)
+        if row and row.get('provisional'):title+=' · '+split['saved']
         heads.append(dict(title=title, color=(spool.get('details', {}).get('color') or None) if spool else None,
                           status=row['status'] if row else None))
     # Keep the ordinary slice event independent of the open Orca dialog.
@@ -55,31 +74,46 @@ def tray_model(snapshot):
     if materials and entry.get('mapping_source') == 'orca' and printer.get('orca_dialog') is not None:
         key = (snapshot['selected_printer'], printer['orca_dialog'], entry['source'], entry['sha256'])
         orca_event = (key, tuple((material['number'], material['channel']) for material in materials))
-    return dict(title=(printer.get('name') or 'Snapmaker U1')+' (4 головки)',status=status,
+    return dict(title=(printer.get('name') or 'Snapmaker U1')+' ('+text['heads']+')',language=language,status=status,
                 forecast=label,mapping=mapping,materials=materials,heads=heads,
+                inventory_heads=inventory_heads,active=active,current_title=split['current'],
+                next_title=split['next'] if active else split['idle'],
+                next_heads=[heads[int(ch)] for ch in rows],
                 event=(event['source'],event['completed_at_ns'],event.get('sha256')) if event else None,
                 orca_event=orca_event, orca_permission_required=snapshot.get('orca_permission_required', False))
 
 
 def build_menu(model, show, forecast, quit):
     import pystray
-    items=[pystray.MenuItem(model['title'],show),pystray.Menu.SEPARATOR,
-           pystray.MenuItem(model['forecast'],forecast)]
+    language = model.get('language', 'ru')
+    text = labels(language)
+    if model.get('simple'):
+        return pystray.Menu(pystray.MenuItem(text['open'], show, default=True),
+                            pystray.MenuItem(text['quit'], quit))
+    items=[pystray.MenuItem(model['title'],show),pystray.Menu.SEPARATOR]
+    if model['active']:items.append(pystray.MenuItem(model['current_title'],forecast))
+    for head in model['inventory_heads']:
+        item=pystray.MenuItem(head['title'],forecast)
+        item._tracker_toolhead=True;item._tracker_color=head['color'];item._tracker_status=None
+        items.append(item)
+    items.extend([pystray.Menu.SEPARATOR,pystray.MenuItem(model['next_title'],forecast),pystray.MenuItem(model['forecast'],forecast)])
     for material in model['materials']:
-        item = pystray.MenuItem(f"Материал {material['number']} · {grams(material['grams'], 2)}", forecast)
+        item = pystray.MenuItem(f"{text['material']} {material['number']} · {grams(material['grams'], 2, language)}", forecast)
         item._tracker_material_color = material['color']
         items.append(item)
     if model['mapping']:
         items.append(pystray.MenuItem(model['mapping'],forecast))
     if model['orca_permission_required']:
-        items.append(pystray.MenuItem('Требуется разрешение macOS для чтения окна Orca', forecast))
+        from tracker_forecast_labels import TEXT
+        for line in TEXT[language]['orca_access']:
+            items.append(pystray.MenuItem(line, forecast))
     items.append(pystray.Menu.SEPARATOR)
-    for head in model['heads']:
+    for head in model['next_heads']:
         item=pystray.MenuItem(head['title'],forecast)
         item._tracker_toolhead=True;item._tracker_color=head['color'];item._tracker_status=head['status']
         items.append(item)
-    items.extend([pystray.Menu.SEPARATOR,pystray.MenuItem('Открыть Tracker',show,default=True),
-                  pystray.MenuItem('Настроить катушки и слоты…',show),pystray.MenuItem('Выход',quit)])
+    items.extend([pystray.Menu.SEPARATOR,pystray.MenuItem(text['open'],show,default=True),
+                  pystray.MenuItem(text['configure'],show),pystray.MenuItem(text['quit'],quit)])
     return pystray.Menu(*items)
 
 def create_tray_icon(status=None):

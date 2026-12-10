@@ -46,6 +46,13 @@ SCRIPT = r"""
  en: {title:'Slice forecast',hide:'Hide to tray',enough:'Enough filament',shortage:'Not enough filament',waiting:'Waiting for a Snorca slice',reserve:'Reserve',per:'per used spool',noDebit:'No inventory deduction',mapping:'Materials: 1→T0 · 2→T1 · 3→T2 · 4→T3 (assumed)',plate:'Plate',after:'After printing ≈ ',missing:'Short by ',withReserve:' including reserve',unused:'Not used',ok:'Enough',bad:'Insufficient',usage:'Estimated usage after slicing',error:'Observer unavailable. Showing the last received forecast.'},
  de: {title:'Prognose nach dem Slicen',hide:'In Menüleiste ausblenden',enough:'Filament reicht aus',shortage:'Filament reicht nicht aus',waiting:'Warte auf Snorca-Slicing',reserve:'Reserve',per:'pro verwendeter Spule',noDebit:'Kein Verbrauch gebucht',mapping:'Materialien: 1→T0 · 2→T1 · 3→T2 · 4→T3 (angenommen)',plate:'Platte',after:'Nach dem Druck ≈ ',missing:'Es fehlen ',withReserve:' einschließlich Reserve',unused:'Nicht verwendet',ok:'Ausreichend',bad:'Nicht ausreichend',usage:'Geschätzter Verbrauch nach dem Slicen',error:'Beobachter nicht erreichbar. Letzte empfangene Prognose wird angezeigt.'}
  };
+ const forecastError = value => {
+  const messages = {
+   'Каталог нарезки пока не найден.': {ru:'Каталог нарезки пока не найден.',en:'The slicing folder has not been found yet.',de:'Der Slicing-Ordner wurde noch nicht gefunden.',uk:'Каталог нарізки ще не знайдено.',es:'Todavía no se ha encontrado la carpeta de laminado.'},
+   'Наблюдение нарезки недоступно.': {ru:'Наблюдение нарезки недоступно.',en:'Slice monitoring is unavailable.',de:'Die Überwachung des Slicings ist nicht verfügbar.',uk:'Спостереження за нарізкою недоступне.',es:'La supervisión del laminado no está disponible.'}
+  };
+  return messages[value]?.[currentLang] || messages[value]?.en || value || '';
+ };
  const tr = () => texts[currentLang] || texts.en;
  const grams = value => Number(value).toLocaleString(currentLang || 'en', {maximumFractionDigits:2}) + (currentLang === 'ru' ? ' г' : ' g');
  function paintHeads() {
@@ -112,7 +119,7 @@ SCRIPT = r"""
    if (changed) { selected = next.latest; revision = next.revision; setView('overview'); }
    const nextSignature = JSON.stringify([next, currentLang]);
    if (nextSignature !== signature) { signature = nextSignature; render(); }
-   $('error').textContent = next.error || '';
+   $('error').textContent = forecastError(next.error);
   } catch (e) { $('error').textContent = tr().error; }
  };
  refreshSliceForecast(); setInterval(refreshSliceForecast, 500);

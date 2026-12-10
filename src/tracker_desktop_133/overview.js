@@ -98,19 +98,18 @@
  const separate=node('span');separate.id='desktop-forecast-separate';header.append(separate);
  const sourceLabel=node('span','Snorca');sourceLabel.id='desktop-forecast-source-label';el('forecast-time').before(sourceLabel);
  const materialList=node('p');materialList.id='desktop-forecast-materials';meta.after(materialList);
+ const accessHint=node('div');accessHint.id='desktop-orca-access';materialList.after(accessHint);
  const footer=node('div');footer.id='desktop-forecast-footer';const oldFoot=el('forecast-reserve').parentElement;footer.append(el('forecast-reserve'),el('forecast-no-debit'));oldFoot.replaceWith(footer);
  const details=node('details');details.id='desktop-forecast-details';const summary=node('summary');details.append(summary);footer.after(details);
  const exact=node('p');exact.id='desktop-forecast-exact-time';details.append(exact,el('desktop-forecast-source'),el('desktop-forecast-provisional'),forecast.querySelector('.forecast-mapping'),el('forecast-hide'));
  window.desktopForecastGrouped=(entry,state)=>{
-  window.desktopForecastHeads?.(state.printer_id, entry?.rows||[]);
+  window.desktopForecastHeads?.(state.printer_id, entry?.rows||[],state.current_print||{});
   el('forecast-heading').textContent=t('Прогноз нарезки','Slice forecast','Slicing-Prognose','Прогноз нарізки','Previsión del laminado');
-  separate.textContent=entry?.active_print_unknown
-   ?t('Расход текущей печати пока неизвестен','Current print usage is unknown','Verbrauch des aktuellen Drucks unbekannt','Витрати поточного друку поки невідомі','Consumo de la impresión actual desconocido')
-   :entry?.includes_active_print
-    ?t('С учётом текущей печати','Includes the current print','Aktueller Druck berücksichtigt','З урахуванням поточного друку','Incluye la impresión actual')
-    :t('Отдельно от текущей печати','Separate from the current print','Getrennt vom aktuellen Druck','Окремо від поточного друку','Independiente de la impresión actual');
-  if(state.orca_permission_required){
-   separate.textContent=t('Требуется разрешение macOS для чтения окна Orca','macOS permission required to read Orca','macOS-Freigabe zum Lesen von Orca erforderlich','Для читання вікна Orca потрібен дозвіл macOS','Se necesita permiso de macOS para leer Orca');
+  separate.textContent=window.trackerForecastText(state.current_print?.active?'next':'idle');
+  accessHint.hidden=!(entry && state.orca_permission_required);
+  accessHint.replaceChildren();
+  if(!accessHint.hidden){
+   for(const line of window.trackerForecastText('orca_access'))accessHint.append(node('div',line));
   }
   separate.hidden=!entry;sourceLabel.hidden=!entry;footer.hidden=!entry;details.hidden=false;exact.hidden=!entry;
   forecast.querySelector('.forecast-mapping').hidden=true;
@@ -134,7 +133,7 @@
   const balance=t('Сверьте остатки катушек','Check spool balances','Spulenreste prüfen','Звірте залишки котушок','Compruebe el saldo de las bobinas');
   status.textContent=!materials.length?t('Нет данных о расходе материала','No material usage available','Keine Materialverbrauchsdaten','Немає даних про витрати матеріалу','No hay datos de consumo'):
    entry.shortage?shortage:entry.mapping_source==='orca_pending'?orcaWaiting:
-   entry.requires_mapping?verify:entry.unknown?balance:enough;
+   entry.requires_mapping?verify:entry.unknown?(entry.rows.some(r=>r.reason==='active_usage_unknown')?window.trackerForecastText('unknown'):balance):enough;
   if(entry.rows.length){
    status.style.color=entry.shortage?'#ff8f8f':entry.unknown?'':'#82dfb0';
    forecast.querySelector('.forecast-mapping').hidden=false;
@@ -162,6 +161,12 @@
      const afterCurrent=t('после текущей ≈','after the current print ≈','nach aktuellem Druck ≈','після поточного друку ≈','tras la impresión actual ≈');
      item.append(' · '+afterCurrent+' '+row.remaining.toLocaleString(currentLang,{maximumFractionDigits:2})+' '+gramUnit());
     }
+   }
+   const nextRow=rowsByHead.get('T'+material.channel);
+   if(nextRow){
+    const f=window.trackerForecastText;
+    item.append(' · '+(nextRow.unknown?f(nextRow.reason==='active_usage_unknown'?'unknown':'balance'):f(state.current_print?.active?'next_after':'idle_after')+' '+nextRow.after.toLocaleString(currentLang,{maximumFractionDigits:2})+' '+gramUnit()));
+    if(nextRow.provisional)item.append(' · '+f('saved'));
    }
    if(material.choices?.length){
     const choices=material.choices.map(choice=>{

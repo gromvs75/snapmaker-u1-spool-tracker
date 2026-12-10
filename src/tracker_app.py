@@ -99,7 +99,8 @@ def main(argv=None):
         url = f'http://127.0.0.1:{server.server_port}'
         logger.info('GUI %s', url)
         if not headless:
-            shell = UidWindow(url,directory/'webview',title=f'Snapmaker U1 Spool Tracker {VERSION}',tray_title=f'Tracker {VERSION}',forecast=forecast)
+            shell = UidWindow(url,directory/'webview',title=f'Snapmaker U1 Spool Tracker {VERSION}',tray_title=f'Tracker {VERSION}',forecast=forecast,
+                              language_reader=lambda: session.call('settings')['values'].get('language', 'ru'))
         from tracker_print_end import PrintEndReminders
         def remind_print_end(event):
             if shell:shell.show_print_history()

@@ -142,12 +142,12 @@ def forecast_view(forecast,printer_id):
                    deficit=r['deficit'],
                    after=r['after'],enough=r['enough'],unknown=r['unknown'],
                    active_print_g=r.get('active_print_g',0),provisional=r.get('provisional',False),
-                   mapping_source=e.get('mapping_source')) for r in e['rows']]
+                   reason=r.get('reason',''),mapping_source=e.get('mapping_source')) for r in e['rows']]
         source=Path(e['source'])
         entries.append(dict(e,rows=rows,label='Plate '+str(e['plate'] or '?'),source_label=source.parent.parent.name+' · '+source.name,
                             observed_at=e.get('completed_at_ns',0)/1e9 or e.get('observed_at',0),
                             unknown=e['status']=='unknown',shortage=e['status']=='shortage'))
-    value=dict(entries=entries,printer_id=printer_id,latest=printer.get('latest',forecast.get('latest')),safety_margin_g=forecast.get('safety_margin_g',5),
+    value=dict(current_print=printer.get('current_print',{}),entries=entries,printer_id=printer_id,latest=printer.get('latest',forecast.get('latest')),safety_margin_g=forecast.get('safety_margin_g',5),
                project=printer.get('project',forecast.get('project')),orca_source=printer.get('orca_source'),
                error=forecast.get('error',''),mapping=None,mapping_assumed=False,
                orca_permission_required=forecast.get('orca_permission_required',False))

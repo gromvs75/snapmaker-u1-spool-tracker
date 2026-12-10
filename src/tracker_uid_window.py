@@ -6,7 +6,7 @@ import time
 
 
 class UidWindow:
-    def __init__(self, url, storage_path, *, webview_module=None, title='Snapmaker U1 Spool Tracker 2.0 · стенд', tray_title='Tracker 2.0 · стенд', forecast=None):
+    def __init__(self, url, storage_path, *, webview_module=None, title='Snapmaker U1 Spool Tracker 2.0 · стенд', tray_title='Tracker 2.0 · стенд', forecast=None, language_reader=None):
         if webview_module is None:
             import webview as webview_module
         self._webview = webview_module
@@ -23,6 +23,7 @@ class UidWindow:
         self._storage_path = str(storage_path)
         self._tray_title = tray_title
         self._forecast = forecast
+        self._language_reader = language_reader or (lambda: "ru")
         self._started_at_ns = time.time_ns()
         self._tray_stop = threading.Event()
         self._menu_presented = False
@@ -98,20 +99,34 @@ class UidWindow:
                 self._window.evaluate_js("document.getElementById('nav-history')?.click()")
         threading.Thread(target=open_view,daemon=True).start()
 
+    def _tray_model(self):
+        from tracker_user_tray import tray_model
+        model = tray_model(self._forecast.snapshot() if self._forecast else {},
+                           self._language_reader())
+        model["simple"] = self._forecast is None
+        return model
+
     def _watch_forecast(self, tray):
         import logging
-        from tracker_user_tray import tray_model, build_menu, create_tray_icon
+        from tracker_user_tray import build_menu, create_tray_icon
         last = last_event = last_orca = None
 
         def refresh(model, notification):
+            nonlocal last
             if self._quitting or self._menu_presented:return
             if notification == 'Orca head assignment change':
-                current = tray_model(self._forecast.snapshot())
+                current = self._tray_model()
                 if current.get('orca_event') != model['orca_event']:
                     return
                 model = current
+            # A queued Cocoa callback must use the current language preference.
+            from tracker_tray_locale import normalize
+            if model["language"] != normalize(self._language_reader()):
+                return
             tray.menu = build_menu(model, self.show, self.show_forecast, self.quit)
             tray.icon = create_tray_icon(model['status'])
+            # Commit only after native refresh; skipped menus are retried.
+            last = model
             if not notification or not self._can_popup_forecast():
                 return
             logger = logging.getLogger('tracker20')
@@ -126,7 +141,7 @@ class UidWindow:
                 self._menu_presented = False
         while not self._tray_stop.is_set():
             try:
-                model=tray_model(self._forecast.snapshot())
+                model=self._tray_model()
                 if model!=last:
                     # Rediscovery goes pending -> ready after startup as well.
                     # It is not a new slicing event and must not open a modal
@@ -147,7 +162,6 @@ class UidWindow:
                         refresh(model, None)
                     if event:
                         last_event = event
-                    last = model
             except Exception:logging.getLogger('tracker20').exception('Tray forecast refresh failed')
             self._tray_stop.wait(1)
 
@@ -189,25 +203,15 @@ class UidWindow:
 
     def run(self):
         import pystray
-        from PIL import Image, ImageDraw
-        icon = Image.new('RGBA', (64, 64), '#163c33')
-        draw = ImageDraw.Draw(icon)
-        draw.ellipse((8, 8, 56, 56), outline='white', width=5)
-        draw.ellipse((25, 25, 39, 39), fill='white')
-        tray = pystray.Icon('tracker-uid', icon, self._tray_title,
-            menu=pystray.Menu(pystray.MenuItem('Открыть Tracker', self.show, default=True),
-                              pystray.MenuItem('Выход', self.quit)))
-        watcher=None
-        if self._forecast is not None:
-            from tracker_user_tray import tray_model,build_menu,create_tray_icon,install_macos_toolhead_icons
-            model=tray_model(self._forecast.snapshot())
-            tray.icon=create_tray_icon(model['status'])
-            tray.menu=build_menu(model,self.show,self.show_forecast,self.quit)
-            if sys.platform=='darwin':install_macos_toolhead_icons(tray)
+        from tracker_user_tray import build_menu, create_tray_icon, install_macos_toolhead_icons
+        model = self._tray_model()
+        tray = pystray.Icon('tracker-uid', create_tray_icon(model['status']), self._tray_title,
+                           menu=build_menu(model, self.show, self.show_forecast, self.quit))
+        if sys.platform == 'darwin':
+            install_macos_toolhead_icons(tray)
         tray.run_detached()
-        if self._forecast is not None:
-            watcher=threading.Thread(target=self._watch_forecast,args=(tray,),name='tracker20-tray')
-            watcher.start()
+        watcher=threading.Thread(target=self._watch_forecast,args=(tray,),name='tracker20-tray')
+        watcher.start()
         try:
             if sys.platform == 'darwin':
                 # Match 1.3.3: Cocoa imports set Regular, so override afterwards.

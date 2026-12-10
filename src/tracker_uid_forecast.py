@@ -60,6 +60,8 @@ def forecast_entry(entry, heads=(), reserve=0, *, selection=None):
         return dict(channel=channel, spool=spool, used=used, remaining=remaining, after=after,
                     deficit=deficit, unknown=remaining is None, enough=(deficit == 0),
                     active_print_g=current / 1000 if current is not None else None,
+                    reason='active_usage_unknown' if current is None else 'balance_unknown' if remaining is None else '',
+                    provisional=bool(spool and available[channel] and not next((h['usable'] for h in heads if h['channel']==channel), False)),
                     status='unknown' if remaining is None else 'shortage' if deficit else 'ok')
 
     usage_by_head = defaultdict(float)

@@ -1,3 +1,4 @@
+window.trackerForecastLabels={"en": {"idle_after": "After printing ≈", "current": "Current print", "next": "If this slice is printed next", "idle": "If this slice is printed", "now": "Remaining now ≈", "last": "Last measurement ≈", "current_after": "After the current print ≈", "next_after": "After the next print ≈", "needed": "Additional usage", "unknown": "Current job forecast for this spool is unavailable", "balance": "Spool balance or assignment unavailable", "saved": "Based on saved assignment", "usage": "Used this print ≈", "orca_access": ["Allow Tracker access so the forecast uses the toolheads you select in Orca.", "System Settings → Privacy & Security", "Device Control and Data Access or Accessibility"]}, "ru": {"idle_after": "После печати ≈", "current": "Текущая печать", "next": "Если напечатать эту нарезку следующей", "idle": "Если напечатать эту нарезку", "now": "Осталось сейчас ≈", "last": "Последнее измерение ≈", "current_after": "После текущей печати ≈", "next_after": "После следующей печати ≈", "needed": "Дополнительный расход", "unknown": "Прогноз текущей печати для этой катушки недоступен", "balance": "Нет данных об остатке или назначении катушки", "saved": "По сохранённому назначению", "usage": "Расход текущей печати ≈", "orca_access": ["Включите доступ для Tracker, чтобы прогноз учитывал выбор головок в Orca.", "Системные настройки → Конфиденциальность и безопасность", "«Управление устройством и доступ к данным» или «Универсальный доступ»"]}, "de": {"idle_after": "Nach dem Druck ≈", "current": "Aktueller Druck", "next": "Wenn dieser Slice als Nächstes gedruckt wird", "idle": "Wenn dieser Slice gedruckt wird", "now": "Aktuell verbleibend ≈", "last": "Letzte Messung ≈", "current_after": "Nach dem aktuellen Druck ≈", "next_after": "Nach dem nächsten Druck ≈", "needed": "Zusätzlicher Verbrauch", "unknown": "Prognose des aktuellen Drucks für diese Spule nicht verfügbar", "balance": "Spulenrest oder Zuordnung nicht verfügbar", "saved": "Gemäß gespeicherter Zuordnung", "usage": "Verbrauch dieses Drucks ≈", "orca_access": ["Erlaube Tracker den Zugriff, damit die Prognose die in Orca gewählten Druckköpfe berücksichtigt.", "Systemeinstellungen → Datenschutz & Sicherheit", "„Gerätesteuerung und Datenzugriff“ oder „Bedienungshilfen“"]}, "uk": {"idle_after": "Після друку ≈", "current": "Поточний друк", "next": "Якщо надрукувати цю нарізку наступною", "idle": "Якщо надрукувати цю нарізку", "now": "Залишилось зараз ≈", "last": "Останнє вимірювання ≈", "current_after": "Після поточного друку ≈", "next_after": "Після наступного друку ≈", "needed": "Додаткова витрата", "unknown": "Прогноз поточного друку для цієї котушки недоступний", "balance": "Немає даних про залишок або призначення котушки", "saved": "За збереженим призначенням", "usage": "Витрата поточного друку ≈", "orca_access": ["Надайте Tracker доступ, щоб прогноз враховував вибрані в Orca друкувальні головки.", "Системні параметри → Приватність і безпека", "«Керування пристроями й доступ до даних» або «Доступність»"]}, "es": {"idle_after": "Tras la impresión ≈", "current": "Impresión actual", "next": "Si este laminado se imprime a continuación", "idle": "Si se imprime este laminado", "now": "Queda ahora ≈", "last": "Última medición ≈", "current_after": "Tras la impresión actual ≈", "next_after": "Tras la siguiente impresión ≈", "needed": "Consumo adicional", "unknown": "Previsión del trabajo actual para esta bobina no disponible", "balance": "Saldo o asignación de bobina no disponible", "saved": "Según la asignación guardada", "usage": "Consumo de esta impresión ≈", "orca_access": ["Permite el acceso a Tracker para que la previsión use los cabezales que elijas en Orca.", "Ajustes del Sistema → Privacidad y seguridad", "«Control de dispositivos y acceso a datos» o «Accesibilidad»"]}};window.trackerForecastText=key=>(trackerForecastLabels[currentLang]||trackerForecastLabels.en)[key];
 // Read-only dashboard. Navigation opens existing guarded forms; no new writes.
 (()=>{
  const t=desktopText,card=document.querySelector('.overview-card');
@@ -91,7 +92,9 @@
    usage.querySelector('strong').dataset.liveKey='';
   }
  }
- let forecastPrinter=null, forecastRows=new Map();
+ let forecastPrinter=null, forecastRows=new Map(), forecastContext={};
+ const forecastWord=key=>window.trackerForecastText(key);
+ const forecastGrams=value=>Number(value).toLocaleString(currentLang,{maximumFractionDigits:2});
  function heads(data){
   const m=data.monitor||{},age=Date.now()/1000-m.checked_at;
   const printing=m.connected&&['printing','paused','error'].includes(m.state);
@@ -112,7 +115,10 @@
    const usageLabel=printing?t('По G-code','G-code estimate','Laut G-Code','За G-code','Según G-code'):
     orca?t('По назначениям Orca','Orca assignment','Orca-Zuordnung','За призначенням Orca','Asignación de Orca'):
     t('Прогноз нарезки','Slice forecast','Slicing-Prognose','Прогноз нарізки','Previsión de laminado');
-   const signature=JSON.stringify([estimate,estimate&&usageLabel,spool,channel?.state,channel?.uid,channel?.tag,data.slot_status?.[String(i+1)],rfid(data,i,spool),active,currentLang]);
+   const nextRow=data.selected_printer===forecastPrinter?forecastRows.get(tool):null;
+   const following=printing&&nextRow&&nextRow.spool_id===sid?nextRow:null;
+   const current=printing&&data.selected_printer===forecastPrinter?(forecastContext.rows||[]).find(r=>r.channel===String(i)&&r.spool_id===sid):null;
+   const signature=JSON.stringify([following,current,estimate,estimate&&usageLabel,spool,channel?.state,channel?.uid,channel?.tag,data.slot_status?.[String(i+1)],rfid(data,i,spool),active,currentLang]);
    if(head.dataset.dashboard===signature){paintHeadBalance(head,remaining,total,live);return}
    head.dataset.dashboard=signature;
    head.classList.toggle('selected-head',active);
@@ -147,11 +153,24 @@
     const used=usageLabel+' '+estimate.used.toLocaleString(currentLang,{maximumFractionDigits:3})+' '+gramUnit();
     const result=estimate.unknown?spool?words.balance():
      t('Назначьте катушку','Assign a spool','Spule zuweisen','Призначте котушку','Asigne una bobina'):estimate.enough
-     ? (printing?t('После текущей печати ≈','After this print ≈','Nach diesem Druck ≈','Після поточного друку ≈','Tras esta impresión ≈'):t('Если напечатать ≈','If printed ≈','Bei erneutem Druck ≈','Якщо надрукувати ≈','Si se imprime ≈'))+' '+displayGrams(estimate.after)+' '+gramUnit()
+     ? forecastWord(printing?'current_after':'idle_after')+' '+forecastGrams(estimate.after)+' '+gramUnit()
      : t('Не хватает с резервом','Short with reserve','Fehlt mit Reserve','Не вистачає із запасом','Falta con reserva')+' '+displayGrams(estimate.deficit)+' '+gramUnit();
     const forecast=node('div',undefined,'dash-head-forecast '+(estimate.unknown?'unknown':estimate.enough?'ok':'shortage'));
+    if(printing)forecast.append(node('small',forecastWord('current')));
     forecast.append(node('small',used),node('strong',result));
     children.push(forecast);
+   }
+   if(printing&&!estimate&&current){
+    const box=node('div',undefined,'dash-head-forecast unknown');
+    box.append(node('small',forecastWord('current')),node('strong',current.after==null?forecastWord('unknown'):forecastWord('current_after')+' '+forecastGrams(current.after)+' '+gramUnit()));children.push(box);
+   }
+   if(following){
+    const box=node('div',undefined,'dash-head-forecast dash-next-forecast '+(following.unknown?'unknown':following.enough?'ok':'shortage'));
+    box.append(node('small',forecastWord('next')),node('strong',forecastWord('needed')+' '+forecastGrams(following.used)+' '+gramUnit()));
+    box.append(node('small',following.unknown?forecastWord(following.reason==='active_usage_unknown'?'unknown':'balance'):forecastWord('next_after')+' '+forecastGrams(following.after)+' '+gramUnit()));
+    if(!following.unknown&&!following.enough)box.append(node('small',t('Не хватает с резервом','Short with reserve','Fehlt mit Reserve','Не вистачає із запасом','Falta con reserva')+' '+forecastGrams(following.deficit)+' '+gramUnit()));
+    if(following.provisional)box.append(node('small',forecastWord('saved')));
+    children.push(box);
    }
    head.spoolBalance={amount,meter,fill,note,percentage,usage};
    paintHeadBalance(head,remaining,total,live);
@@ -160,7 +179,8 @@
  }
  const overview=renderOverview;renderOverview=data=>{overview(data);print(data)};
  let latest=null;
- window.desktopForecastHeads=(printer,rows)=>{
+ window.desktopForecastHeads=(printer,rows,context={})=>{
+  forecastContext=context;
   forecastPrinter=printer;
   forecastRows=new Map(rows.map(row=>[row.tool,row]));
   if(latest)heads(latest);

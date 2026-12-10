@@ -118,9 +118,22 @@ def exercise(exe):
         wait(lambda: request(f'http://127.0.0.1:{cdp}/json/version'))
         handle = wait(lambda: win32gui.FindWindow(None, 'Snapmaker U1 Spool Tracker 2.2.4'))
         assert win32gui.IsWindowVisible(handle)
+        from urllib.request import urlopen
+        gui = f'http://127.0.0.1:{inst["port"]}'
+        with urlopen(gui, timeout=10) as response:
+            print('Desktop HTTP', response.status, 'language picker present:', b'lang-picker' in response.read(), flush=True)
+        def targets():
+            return [t.get('url','').split('?')[0] for t in request(f'http://127.0.0.1:{cdp}/json/list') if t.get('type')=='page']
+        try:
+            wait(lambda: any(t.startswith(gui) for t in targets()), timeout=45)
+        finally:
+            print('WebView2 page URLs:', targets(), flush=True)
         with sync_playwright() as pw:
             browser = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{cdp}')
-            page = wait(lambda: next((p for c in browser.contexts for p in c.pages if f':{inst["port"]}' in p.url),None))
+            pages = [p for c in browser.contexts for p in c.pages]
+            print('Attached pages:', [p.url.split('?')[0] for p in pages], flush=True)
+            page = next((p for p in pages if p.url.startswith(gui)), pages[0])
+            page.wait_for_url(gui+'/**',timeout=45000)
             page.set_default_timeout(45000)
             cards = page.locator('#sidebar-slots .sidebar-slot')
             def inspect(case, lang, tool, balance, active=False):
@@ -157,6 +170,13 @@ def exercise(exe):
             inspect('current-T3-next-T2','de',2,'844.46',active=True)
             assert ledger() == before
             print('PASS forecasts leave both balances and the debit ledger intact',flush=True)
+    except Exception:
+        ImageGrab.grab().save(OUT/'failure-desktop.png')
+        log = profile/'logs/tracker.log'
+        if log.exists():
+            import shutil
+            shutil.copyfile(log,OUT/'isolated-tracker.log')
+        raise
     finally:
         if app and app.poll() is None:
             app.terminate()

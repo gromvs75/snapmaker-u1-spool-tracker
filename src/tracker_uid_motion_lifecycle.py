@@ -47,6 +47,16 @@ class MotionLifecycle:
         if type(observed_at) not in (float, int) or not math.isfinite(observed_at) or observed_at <= 0 or not filename:
             raise ValueError('Invalid observed start')
         source = self.adapter.source(epoch, capture_id)
+        previous = self.db.execute('''SELECT c.key FROM uid_motion_captures c JOIN uid_jobs j ON j.job_key=c.key
+            WHERE c.printer_id=? AND j.state='active' AND c.observed<? AND c.source<>?
+            AND c.history_key IS NOT NULL AND json_extract(c.history,'$.status')='cancelled' ''',
+            (printer_id, observed_at, source)).fetchone()
+        if previous and self._finish(previous['key'])['status'] == 'pending':
+            # A different observed start ends settling for a cancellation
+            # already confirmed by printer history. Keep its saved evidence.
+            key = previous['key']
+            result = self.adapter._review(key, 'New print started before cancellation evidence settled')
+            self._hold_cancelled_for_review(key, result)
         history = dict(job_id='capture:' + source, start_time=observed_at, filename=filename, status='in_progress')
         result = self.adapter.observe_start(printer_id, history, observed=True, capture_id=capture_id,
                                             epoch=epoch, start=start, channels=channels)
@@ -436,13 +446,19 @@ class MotionLifecycle:
                 return {'status': 'duplicate', 'totals_mg': {tool['channel']: tool['used_mg'] for tool in job['tools']}}
             if history['status'] != 'cancelled':
                 return self._finish_last_motion(row, job)
+            if job['state'] == 'resolved':
+                return {'status': 'resolved_without_debit'}
+            if job['state'] == 'review':
+                reason = self.db.execute('SELECT reason FROM uid_motion_review WHERE job_key=? ORDER BY id DESC LIMIT 1',
+                                         (key,)).fetchone()
+                return {'status': 'review', 'reason': reason['reason'] if reason else 'Cancelled print needs manual review'}
             if not row['evidence']:
                 now = time.monotonic()
                 first = self.pending_cancellations.setdefault(key, now)
                 if row['session'] == self.session and job['mapping_valid'] and now - first < 35:
                     return {'status': 'pending'}
                 self.pending_cancellations.pop(key, None)
-                return self._finish_last_motion(row, job)
+                return self._hold_cancelled_for_review(key, self._finish_last_motion(row, job))
         if not row['evidence']: return {'status': 'pending'}
         self.pending_cancellations.pop(key, None)
         evidence = json.loads(row['evidence'])
@@ -461,7 +477,16 @@ class MotionLifecycle:
         else:
             result = self.adapter.finish(row['printer_id'], history, evidence, bound_key=key)
         if stopped and result['status'] == 'review':
-            return self._finish_last_motion(row, job, result)
+            result = self._finish_last_motion(row, job, result)
+            if history['status'] == 'cancelled':
+                return self._hold_cancelled_for_review(key, result)
+        return result
+
+    def _hold_cancelled_for_review(self, key, result):
+        if result['status'] == 'review':
+            with self.db:
+                self.db.execute("UPDATE uid_jobs SET state='review',mapping_valid=0 WHERE job_key=? AND state='active'", (key,))
+            self.pending_cancellations.pop(key, None)
         return result
 
     def _finish_last_motion(self, row, job, fallback=None):

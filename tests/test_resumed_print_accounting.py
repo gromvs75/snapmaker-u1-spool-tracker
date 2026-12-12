@@ -40,6 +40,64 @@ def test_terminal_failed_capture_can_be_reviewed_without_disconnect(bench):
     assert review.detail(key)['can_review']
 
 
+@pytest.mark.parametrize('restart_before_evidence_settles', [False, True])
+def test_cancelled_print_for_review_does_not_block_reprint(bench, restart_before_evidence_settles):
+    store, catalog, fleet, adapter = bench
+    life = MotionLifecycle(adapter)
+    review = HistoryReview(adapter.service.accounting)
+    stopped = evidence(store, length=0)
+    stopped.update(terminal_state='cancelled', comparison={'matches': False, 'printer_total_mm': 0})
+    first = life.start('a', filename='job.gcode', observed_at=1010., capture_id=stopped['capture_id'],
+                       epoch=stopped['epoch'], start=stopped['start'], channels=['0'])['job_key']
+    life.history('a', [history()])
+    cancelled = history('cancelled')
+    life.history('a', [cancelled])
+    if not restart_before_evidence_settles:
+        assert life.terminal('a', stopped)['status'] == 'review'
+
+    second_started = 1012. if restart_before_evidence_settles else 1089.
+    finished = evidence(store)
+    finished.update(capture_id='another-capture', terminal_state='completed')
+    finished['profile'].update(started_at=second_started, mapping=[1, 0, 2, 3], logical_weights=[0, 2, 0, 0])
+    start = life.start('a', filename='job.gcode', observed_at=second_started, capture_id=finished['capture_id'],
+                       epoch=finished['epoch'], start=finished['start'], channels=['0'])
+    assert start['status'] == 'started', start
+    assert adapter.service.accounting.job(first)['state'] == 'review'
+    second = start['job_key']
+    running = history(ident='second', start=second_started)
+    life.history('a', [running, cancelled])
+    life.phase('a', finished['epoch'], finished['capture_id'], {'print_stats': {'state': 'printing', 'filename': 'job.gcode'}})
+    assert life.print_state.get(second)['phase'] == 'printing'
+    assert life.terminal('a', stopped)['status'] == 'review'
+    assert not catalog.db.execute('SELECT * FROM uid_debits').fetchall()
+
+    life.terminal('a', finished)
+    completed = dict(running, status='completed')
+    life.history('a', [completed, cancelled])
+    detail = review.detail(first)
+    assert detail['can_review']
+    assert review.decide(first, 'close', detail['revision'], 'cancelled-first-no-debit', True,
+                         {}, '', True, fleet={})['status'] == 'saved'
+    life.history('a', [completed, cancelled])
+    life.terminal('a', finished)
+    assert [tuple(row) for row in catalog.db.execute('SELECT job_key,delta_mg FROM uid_debits')] == [(second, 298)]
+    assert catalog.spool('04112233')['remaining_mg'] == 499702
+
+
+def test_active_print_without_confirmed_cancellation_keeps_its_binding(bench):
+    store, _, _, adapter = bench
+    life = MotionLifecycle(adapter)
+    first = evidence(store)
+    start = dict(filename='job.gcode', observed_at=1010., capture_id=first['capture_id'],
+                 epoch=first['epoch'], start=first['start'], channels=['0'])
+    key = life.start('a', **start)['job_key']
+    life.history('a', [history()])
+    life.history('a', [history('error')])
+    start.update(observed_at=1012., capture_id='another-capture')
+    assert life.start('a', **start)['reason'] == 'Printer already has an active job'
+    assert adapter.service.accounting.job(key)['state'] == 'active'
+
+
 def test_history_only_manual_recovery_once_and_no_current_slot_guess(bench):
     store, catalog, fleet, adapter = bench
     MotionLifecycle(adapter)

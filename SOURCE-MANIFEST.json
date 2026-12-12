@@ -1,5 +1,5 @@
 {
-  "version": "2.2.4",
+  "version": "2.2.5",
   "release": true,
   "application_name": "Snapmaker-Tracker",
   "status": "release",
@@ -7,7 +7,7 @@
   "printer_installer_included": false,
   "files": {
     "LICENSE": "8acdef2e03c0b15d7d65103cd31036311e649eee51d727b4d8efa001a1373b0e",
-    "README.md": "e7a022aaf02c074d4793f044315f7c23b5976e40c4a48f5c44f571794c17b27f",
+    "README.md": "8356d2cf31a84d91adfff874e547fed99b799cef459f67e042de3b97994e0020",
     "licenses/Spoolman-MIT.txt": "cf3df3be715594e4aa388b88689cc8663a69d69fdbffa8a716f2187d9852541d",
     "licenses/Spoolman-NOTICE.md": "c7770f42043f8d35d4b8f7502c6036585a3a329f21fca91d5c3ce115e35a0e7e",
     "packaging/AppIcon.icns": "27467d3b4af3c4fb2de77d5f89cf43cd566f9a7cb6d8ed6fba1da7fbd70dd7be",
@@ -49,7 +49,7 @@
     "src/storage.py": "20757a879926d8d8644e6d2ff18bfc8ac18aaa0fdb04bfbb70407ad14ea1aae1",
     "src/tag_evidence.py": "c740b753908fc363c173a0e33f346f7dc9f312b1dbd2bdd2456a4e93efe4f19b",
     "src/tool_mapping.py": "318b551f2c301c60639ee619ad146794210a8b67a03b377c6c8a86582e688d98",
-    "src/tracker_app.py": "cdf993d7e8ab5fd3de6b40601dba49df8d4e057a7e2cf3d0c0026f135e6b7c99",
+    "src/tracker_app.py": "f542078019e3afcd270f16817dc53d708b97176c6c846f6294833f235706d94f",
     "src/tracker_dashboard.py": "c0d53d8008bcbb7251ce6a5da72708c5db03c7882513aa52ee7edbdf06b04b02",
     "src/tracker_desktop_133/ORIGIN.json": "ad5c7a671cdfc75e875ac633681ed87ec0403891d69c1faee70494204fe163a1",
     "src/tracker_desktop_133/__init__.py": "2020405f78bbd46e0e04ff5a04d2f146734862291f0193395e1d99c7b063f2c8",
@@ -124,12 +124,12 @@
     "src/tracker_uid_guard.py": "f875188568047428b2299fa278cdd1d14c3bc17faad63acc6b9bd9c55d514370",
     "src/tracker_uid_gui.html": "f9a9c5e6e647b09ddc17bffa661b8494a2865ebed719e6a07d7eebcdc38da4a3",
     "src/tracker_uid_gui.py": "ccd616dec0ffe7f7a61dbe653b9153542c6e8aebd60255baacb4c46dc1854b73",
-    "src/tracker_uid_history_review.py": "8e42521915dde89f3c970c792ef82a03336da34029d34e2f3ecbb704ebd0b95a",
+    "src/tracker_uid_history_review.py": "9cacb439b8a4690e8a329176cd6868dbbfe824aa508f8a5d379f74dea01a916d",
     "src/tracker_uid_launcher.py": "3738119be12d56a42c8469e3b436c7dafbe89a0a24240aa3cc18d84841797264",
     "src/tracker_uid_library.py": "e4c5622a7a4a6630b08468ee4fbe402dbf5b827207846c4088bfd64df923bfae",
     "src/tracker_uid_migration.py": "b78b21eb3a2c0211f6b48cb94a43ba68adffce996bbe1f9bfab33674fdfe2bc7",
     "src/tracker_uid_motion_adapter.py": "e58466466799d710bf137eb8496af71c7abb47a36a2fe3168932df95762605f8",
-    "src/tracker_uid_motion_lifecycle.py": "3c014cbc13db798b14075eacc83cb50a3728126465467383c327d70cd79dc241",
+    "src/tracker_uid_motion_lifecycle.py": "01a461bf90410932a05ea02af17261cc194ed9851c4162d4d041f821550564c3",
     "src/tracker_uid_native_metadata.py": "bc526b74cf5b6f223f87e0ee9bf75d958b2c62aacd68169bf95226e47fe623b1",
     "src/tracker_uid_presentation.py": "b2c657c4642e2d194ba1488697c84b339335cc2d3eac688beb6837866d2ad853",
     "src/tracker_uid_print_state.py": "7e2a8a5ed5abc5670056186bb60fef513fe36aa6b4a16b1dbfa541f7a8acf99a",
@@ -153,9 +153,9 @@
     "src/tracker_user_ui.js": "3d093371efdaec1ae341b18a32f629ba695f3fed53b5a973a08dca3f05f4337a",
     "verify_staged.py": "6f0037a14ab8d419390ef623929978dca842d92ff58f1be65cbdea4c814f350a"
   },
-  "based_on_release_commit": "8d87b1116b006d840518c2fb051c5d58455b77b0",
+  "based_on_release_commit": "1525c85411525a5ec295e1b2fcbce4e8ea988195",
   "profile_directory": "Snapmaker Tracker 2.1",
-  "based_on_verified_source_sha256": "94abcb0f34a0b63350a32ca0d0fe8ac15a1442ad51c9f7f5c5e94a1123020b50",
+  "based_on_verified_source_sha256": "34b8bcf51ba95d4d31ea7f5d30328cf6aec6cb90fdc1e947370bf0d3425858d3",
   "previous_package_source_sha256": "628689ebff497c4afde5ba578bdd1d50903e4590f025a8b7e25cc6b168857171",
   "base_source_sha256": "b0a9613a7f563a8a3e954c482c914d729e95d84f071636f2699e82f6370b6eb4"
 }

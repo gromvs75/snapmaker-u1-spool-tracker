@@ -25,6 +25,7 @@ def until(fn, timeout=20):
 
 @pytest.mark.parametrize('scenario',[
     'counter-kept', 'counter-reset', 'counter-reset-unannounced', 'quick-standby',
+    'cancel-then-reprint',
 ])
 def test_real_collectors_complete_manual_spool(tmp_path,scenario):
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
@@ -54,6 +55,29 @@ def test_real_collectors_complete_manual_spool(tmp_path,scenario):
                 app.call('refresh')
                 return ready()['motion_clients'] and app.call('inspect')['manual_assignments'][0]['confirmed']
             until(connected)
+            if scenario=='cancel-then-reprint':
+                event('start',filename='same.gcode')
+                until(lambda:app.call('inspect')['recovery_plans'])
+                event('cancel')
+                until(lambda:app.call('inspect')['jobs'][0]['history_status']=='cancelled')
+                cancelled=app.call('inspect')['jobs'][0]['job_key']
+                event('start',filename='same.gcode')
+                until(lambda:len(app.call('inspect')['recovery_plans'])==2)
+                until(lambda:app.call('desktop_snapshot')['monitor']['state']=='printing')
+                jobs=app.call('inspect')['jobs']
+                assert {job['state'] for job in jobs}=={'review','active'}
+                completed=next(job['job_key'] for job in jobs if job['state']=='active')
+                assert app.call('history_detail',job_key=cancelled)['can_review']
+                event('motion',stamp=1,length=100)
+                event('complete')
+                until(lambda:app.call('inspect')['debits'])
+                rows=app.call('inspect')['debits']
+                assert [(row['job_key'],row['delta_mg']) for row in rows]==[(completed,298)]
+                app.call('disconnect_printers',confirmed=True)
+                app.call('connect_printers',confirmed=True)
+                until(connected)
+                assert app.call('inspect')['debits']==rows
+                return
             short_print=scenario=='quick-standby'
             reset_counter=scenario.startswith('counter-reset')
             omit_counter=scenario=='counter-reset-unannounced'
@@ -72,7 +96,8 @@ def test_real_collectors_complete_manual_spool(tmp_path,scenario):
                 time.sleep(.8)
                 event('standby')
                 assert not app.call('inspect')['debits']
-            until(lambda:app.call('inspect')['debits'])
+            # A counter mismatch waits 30 seconds for late motion packets.
+            until(lambda:app.call('inspect')['debits'], timeout=45 if reset_counter else 20)
             state=app.call('inspect')
             # Total motion is 150mm. With a reset aggregate counter, preserve
             # original placement and use the verified full-file estimate.

@@ -174,7 +174,8 @@ class HistoryReview:
             job['state'] in ('resolved','cancelled') or
             job['state']=='active' and (not job['mapping_valid'] or
                 (value['history'] or {}).get('status') in ('completed','cancelled','error','klippy_shutdown','klippy_disconnect','interrupted')) or
-            job['state']=='review' and job['source'] in ('legacy_import','printer_history')))
+            job['state']=='review' and (job['source'] in ('legacy_import','printer_history')
+                or (history or {}).get('status') == 'cancelled')))
         value['review_block'] = ('already_accounted' if accounted
                                 else 'observing' if job['state']=='active' and job['mapping_valid'] and not value['can_review']
                                 else '' if value['can_review'] else 'unavailable')

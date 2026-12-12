@@ -13,7 +13,7 @@ Track filament, spool balances and print history across multiple Snapmaker U1 pr
 > [!WARNING]
 > **The Tracker RFID module is incompatible with Snapmaker U1 Firmware 2.2.0 Beta (build 2.2.0.262).** Do not install this module on the beta. The current module supports stable firmware `2.1.2.159_20261110113009`.
 >
-> We publish RFID module releases only for stable Snapmaker firmware versions after verifying compatibility.
+> I publish RFID module releases only for stable Snapmaker firmware versions after verifying compatibility.
 
 **The Mac and Windows application ZIPs DO NOT include the printer module. Installing Tracker does NOT install the module on your U1.**
 

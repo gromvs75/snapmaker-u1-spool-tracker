@@ -6,6 +6,7 @@ Completion/status is supplied by Moonraker, never inferred from the slicer.
 import hashlib
 import json
 import math
+import time
 
 STOPPED = {'cancelled', 'klippy_shutdown', 'klippy_disconnect', 'interrupted'}
 TERMINAL = STOPPED | {'completed', 'error'}
@@ -30,7 +31,10 @@ class Recovery:
         digest=profile.get('file_sha256')
         if not isinstance(digest,str) or len(digest)!=64 or any(c not in '0123456789abcdef' for c in digest):
             raise ValueError('Verified G-code hash required')
-        payload=json.dumps(profile,sort_keys=True,allow_nan=False)
+        # A live start observation can arrive after this file plan was saved.
+        # It is evidence for the history join, independent of the G-code plan.
+        plan = {key: value for key, value in profile.items() if key != 'printer_start_clock'}
+        payload=json.dumps(plan,sort_keys=True,allow_nan=False)
         old=self.db.execute('SELECT profile,quarantined FROM uid_recovery_profiles WHERE history_key=?',(history_key,)).fetchone()
         if old:
             if old[0]!=payload:
@@ -144,6 +148,91 @@ class Recovery:
                     totals_by_spool_mg=by_spool,
                     original_spools=bindings,revision=revision,requires_confirmation=True,authorizes_debit=False,
                     warning='Estimated usage only. Spool continuity and unobserved automatic changes require review.')
+
+    def calculate_cancelled(self, key, status, digest, accounting, fleet):
+        """Book the settled history counter when it identifies one original RFID spool."""
+        from tracker_uid_accounting import mg
+        job = accounting.job(key)
+        if (job['state'] != 'review' or job['last_sequence'] != -1
+                or accounting.last_motion_totals(key) is not None
+                or self.db.execute('SELECT 1 FROM uid_history_decisions WHERE job_key=?', (key,)).fetchone()
+                or self.db.execute('SELECT 1 FROM uid_manual_resolutions WHERE job_key=?', (key,)).fetchone()):
+            raise ValueError('Cancellation already accounted or reviewed')
+        capture = self.db.execute('SELECT * FROM uid_motion_captures WHERE key=?', (key,)).fetchone()
+        history = json.loads(capture['history'])
+        context = json.loads(self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?', (key,)).fetchone()[0])
+        stats = status['print_stats']
+        if (history['status'] != 'cancelled' or stats.get('state') != 'cancelled'
+                or stats.get('filename') != history['filename']
+                or context.get('motion_start_observed') is not True or context.get('source') != job['source']
+                or status.get('webhooks', {}).get('state') != 'ready'):
+            raise ValueError('Current cancellation or original binding unavailable')
+        proposal = self.preview(key, for_review=True)
+        if (proposal['basis'] != 'printer_history_estimate'
+                or proposal['totals_by_spool_mg'] is None or len(proposal['totals_mg']) != 1):
+            raise ValueError('Cancellation counter does not resolve to one spool')
+        plan = json.loads(self.db.execute('SELECT profile FROM uid_recovery_profiles WHERE history_key=?',
+                                          (capture['history_key'],)).fetchone()[0])
+        task = status['print_task_config']
+        if (digest != plan['file_sha256'] or task.get('extruder_map_table') != plan['mapping']
+                or task.get('extruders_replenished') != [0, 1, 2, 3]
+                or type(plan.get('auto_replenish')) is not bool
+                or task.get('auto_replenish_filament') is not plan['auto_replenish']
+                or self.db.execute('SELECT 1 FROM uid_replacement_events WHERE job_key=?', (key,)).fetchone()):
+            raise ValueError('File, mapping or replacement changed before cancellation')
+        replacement = self.db.execute('SELECT payload FROM uid_replacement_state WHERE job_key=?', (key,)).fetchone()
+        recorded = json.loads(replacement[0]) if replacement else {}
+        counter = history['filament_used']
+        latest_counter = stats.get('filament_used')
+        if (recorded.get('blocked') or recorded.get('runout') or counter < recorded.get('counter', 0)
+                or (latest_counter and (type(latest_counter) not in (int, float)
+                                        or not math.isclose(latest_counter, counter, abs_tol=.102)))):
+            raise ValueError('Cancellation counter or placement is uncertain')
+        channel, amount = next(iter(proposal['totals_mg'].items()))
+        i = int(channel)
+        feeder = 'filament_feed left' if i < 2 else 'filament_feed right'
+        for observed in (plan.get('feed_start', {}), status):
+            feed = observed.get(feeder, {}).get('extruder' + channel, {})
+            if feed.get('module_exist') is not True or feed.get('filament_detected') is not True:
+                raise ValueError('Feeder at the start or cancellation is unconfirmed')
+        evidence = json.loads(capture['evidence']) if capture['evidence'] else None
+        if evidence and (evidence.get('counter_reset') or not evidence.get('mapping_consistent')
+                         or evidence['feed']['insertions'][i] or not evidence['tags']['unchanged'][i]):
+            raise ValueError('Motion capture contradicts spool continuity')
+        tool = next(t for t in job['tools'] if t['channel'] == channel)
+        snapshot = fleet.get(job['printer_id'], {})
+        obs = snapshot.get('channels', {}).get(channel, {})
+        uid, sid = tool['uid'], tool['spool_id']
+        ended = history.get('end_time')
+        age = obs.get('age_seconds')
+        if (amount <= 0 or snapshot.get('state') != 'ready' or obs.get('state') != 'present'
+                or type(ended) not in (int, float) or not math.isfinite(ended)
+                or type(age) not in (int, float) or not math.isfinite(age) or age < 0
+                or not history['start_time'] < ended <= time.time() + 2
+                or time.time() - age < ended - 2
+                or not uid or obs.get('uid') != uid or accounting.catalog.archived(sid)
+                or sum(other.get('uid') == uid and other.get('state') == 'present'
+                       for printer in fleet.values() for other in printer.get('channels', {}).values()) != 1):
+            raise ValueError('Original RFID spool is not uniquely confirmed after cancellation')
+        if self.db.execute("""SELECT 1 FROM uid_job_tools t JOIN uid_jobs j USING(job_key)
+            WHERE t.spool_id=? AND j.state='active' AND j.job_key<>?""", (sid, key)).fetchone():
+            raise ValueError('Original spool is reserved by another print')
+        remaining, current_uid = self.db.execute(
+            'SELECT remaining_mg,uid FROM uid_spools WHERE spool_id=?', (sid,)).fetchone()
+        if current_uid != uid or remaining < amount or remaining != mg(context['start']['spools'][sid]['remaining_g']):
+            raise ValueError('Original spool or its balance changed since the start')
+        totals = {t['channel']: amount if t['channel'] == channel else 0 for t in job['tools']}
+        receipt = json.dumps(dict(totals_mg=totals, estimate_source='printer_history_estimate',
+                                  file_sha256=digest, history_key=capture['history_key']), sort_keys=True)
+
+        def validate(current, tools):
+            if current['state'] != 'review' or current['last_sequence'] != -1 or current['source'] != job['source']:
+                raise ValueError('Cancellation changed before posting')
+            self.db.execute('INSERT INTO uid_recovery_receipts VALUES(?,?)', (key, receipt))
+
+        result = accounting.apply(key, 1, totals, state='cancelled', source=job['source'],
+                                  basis='cancelled_history_estimate', recovery_validator=validate)
+        return {'status': result, 'totals_mg': totals, 'estimate_source': 'printer_history_estimate'}
 
     def calculate(self,key,status,digest,accounting,fleet):
         """Completed-job estimate; source identities/amounts come from the start.

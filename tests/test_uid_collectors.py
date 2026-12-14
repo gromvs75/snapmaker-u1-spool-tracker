@@ -31,12 +31,12 @@ def test_history_before_start_status_after_start_is_rechecked():
     assert len(calls)==3 # retry plus existing post-G-code verification
 
 
-def test_missing_history_after_recheck_still_blocks():
+def test_missing_history_after_recheck_waits_without_binding_a_profile():
     from types import SimpleNamespace
     client=Client();client.history=lambda:[]
     store=SimpleNamespace();reader=ProfileHistory(client,store)
-    with pytest.raises(ValueError,match='Unique active'):reader()
-    assert store._motion_slicer_profile is None
+    assert reader() == []
+    assert getattr(store, '_motion_slicer_profile', None) is None
 
 
 def test_verified_profile_is_bound_to_history_identity_and_reused():
@@ -49,6 +49,57 @@ def test_verified_profile_is_bound_to_history_identity_and_reused():
     assert store._motion_slicer_profile['started_at']==150.
     c.state='complete';c.job['status']='completed';reader()
     assert store._motion_slicer_profile is not None
+
+
+@pytest.mark.parametrize('change', ['none', 'history-id', 'print-start'])
+def test_active_history_requires_same_id_and_klipper_start(change):
+    from types import SimpleNamespace
+    client = Client()
+    observed = client.status()
+    observed['eventtime'] = 250.0
+    observed['print_stats']['total_duration'] = 1.0
+    following = deepcopy(observed)
+    following['eventtime'] += 3
+    following['print_stats']['total_duration'] += 3
+    history = dict(client.job)
+    if change == 'history-id':
+        history['job_id'] = 'another-run-with-same-filename'
+    if change == 'print-start':
+        following['print_stats']['total_duration'] = .2
+    client.history = lambda: [history]
+    client.status = lambda: following
+    reader = ProfileHistory(client, SimpleNamespace())
+    assert reader.confirm_motion_start(client.job, observed, reader.mapping(observed)) == (
+        249 if change == 'none' else None)
+
+
+@pytest.mark.parametrize('history_changes', [False, True])
+def test_cancelled_counter_reaches_owner_only_after_terminal_recheck(history_changes):
+    from types import SimpleNamespace
+    client = Client()
+    accepted = []
+
+    def terminal(job, status, digest):
+        accepted.append((job['filament_used'], status['print_stats']['state'], digest))
+        return {'status': 'applied'}
+
+    reader = ProfileHistory(client, SimpleNamespace(), terminal_sink=terminal)
+    reader()
+    client.state = 'cancelled'
+    client.job.update(status='cancelled', filament_used=2646.641757676211)
+    calls = []
+
+    def history():
+        calls.append(True)
+        job = dict(client.job)
+        if history_changes and len(calls) > 1:
+            job['start_time'] += 1
+        return [job]
+
+    client.history = history
+    reader()
+    assert len(calls) == 2
+    assert accepted == ([] if history_changes else [(2646.641757676211, 'cancelled', 'test')])
 
 
 @pytest.mark.parametrize('fault',['error','restart','mapping'])

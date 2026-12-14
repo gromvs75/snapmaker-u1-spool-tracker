@@ -4,7 +4,9 @@ from pathlib import Path
 from aiohttp import web
 port=int(sys.argv[1])
 stats=dict(state='standby',filename='',filament_used=0)
-jobs=[]; clients=set()
+jobs=[]; clients=set(); sockets=set(); silent_motion_sockets=set()
+powered=True
+motion_started=None
 faults={'remaining':0,'used':0,'capability_until':0,'capability_used':0}
 feed=dict(module_exist=True,disable_auto=False,filament_detected=True)
 status=dict(print_stats=stats,webhooks=dict(state='ready'),print_task_config=dict(auto_replenish_filament=False,extruder_map_table=list(range(4)),extruders_replenished=list(range(4))),
@@ -19,14 +21,20 @@ if '--reader' in sys.argv:
     status['tracker_uid']=dict(schema_version=1,epoch='sim-1',sequence=0,state='ready',
         channels={str(i):dict(state='absent',uid=None) for i in range(4)})
 async def handler(r):
+    global powered, motion_started
     if '--reader-status-file' in sys.argv:
         source=Path(sys.argv[sys.argv.index('--reader-status-file')+1])
         status['tracker_uid']=json.loads(source.read_text())
     path=r.path
+    if not powered and path not in ('/event', '/ready'):
+        return web.Response(status=503, text='Virtual printer powered off')
     if path in ('/websocket','/klippysocket'):
         ws=web.WebSocketResponse();await ws.prepare(r)
+        sockets.add(ws)
         try:
             async for message in ws:
+                if ws in silent_motion_sockets:
+                    continue
                 q=message.json();m=q['method']
                 if (m in ('printer.objects.query','printer.objects.subscribe')
                         and set(q.get('params',{}).get('objects',{}))=={'print_stats','webhooks'}
@@ -36,14 +44,64 @@ async def handler(r):
                     if ws.closed:break
                 value={'status':status,'eventtime':time.monotonic()}
                 if m=='printer.objects.list':value={'objects':list(status)}
+                if m in ('printer.objects.query', 'printer.objects.subscribe', 'objects/query'):
+                    requested = q['params']['objects']
+                    value['status'] = {name: status[name] for name in requested if name in status}
                 if m=='motion_report/dump_trapq':
                     value={'header':['time','duration','velocity','acceleration','position','direction']}
                     if q['id']==4:clients.add(ws)
                 await ws.send_json(dict(id=q['id'],result=value))
-        finally:clients.discard(ws)
+        finally:
+            clients.discard(ws)
+            sockets.discard(ws)
+            silent_motion_sockets.discard(ws)
         return ws
     if path=='/event':
         a=await r.json(); action=a['action'];method='notify_tracker_status'
+        if action=='power-off':
+            powered=False
+            for ws in list(sockets):
+                if a.get('silent_motion') and ws in clients:
+                    # Preserve the old TCP session without delivering frames or EOF.
+                    clients.remove(ws)
+                    silent_motion_sockets.add(ws)
+                else:
+                    await ws.close()
+            return web.json_response({'result':True})
+        if action=='power-on':
+            powered=True
+            status.pop('tracker_uid', None)
+            if a.get('defer_feeders'):
+                for name in list(status):
+                    if name.startswith(('filament_feed ', 'filament_motion_sensor e')):
+                        del status[name]
+            stats.update(state='standby', filename='', filament_used=0)
+            return web.json_response({'result':True})
+        if action=='feeders':
+            delta = {}
+            for side, heads in (('left', (0, 1)), ('right', (2, 3))):
+                ports = {}
+                for i in heads:
+                    loaded = i in a['loaded']
+                    ports[f'extruder{i}'] = dict(feed, channel_error='ok', filament_detected=loaded,
+                        channel_state='load_finish' if loaded else 'wait_insert')
+                    delta[f'filament_motion_sensor e{i}_filament'] = dict(enabled=True, filament_detected=loaded)
+                delta['filament_feed ' + side] = ports
+            status.update(delta)
+            for ws in list(clients):
+                await ws.send_json(dict(method='notify_tracker_status', params=dict(
+                    status=delta, eventtime=time.monotonic())))
+            return web.json_response({'result':True})
+        if action=='rfid-ready':
+            uid=a['uid']; channel=a['channel']
+            channels={str(i):dict(state='absent',uid=None) for i in range(4)}
+            channels[str(channel)]=dict(state='present',uid=uid,sequence=1,age_seconds=0)
+            status['tracker_uid']=dict(schema_version=1,epoch=a['epoch'],sequence=1,state='ready',channels=channels)
+            status['filament_detect']['info']=[{'CARD_UID':list(bytes.fromhex(uid)) if i==channel else 0} for i in range(4)]
+            for ws in list(clients):
+                await ws.send_json(dict(method='notify_tracker_status',params=dict(
+                    status={'filament_detect':status['filament_detect']},eventtime=time.monotonic())))
+            return web.json_response({'result':True})
         if action=='telemetry':
             stats.update(state=a['state'],filename=a.get('filename','dashboard-bench.gcode'))
             for key in ('print_duration','info'):stats.pop(key,None)
@@ -66,7 +124,18 @@ async def handler(r):
             return web.json_response({'result':True})
         if action=='start':
             stats.update(state='printing',filename=a['filename'],filament_used=0)
-            jobs.insert(0,dict(job_id=str(len(jobs)+1),status='in_progress',start_time=time.time(),filename=a['filename'],filament_used=0))
+            history_lead = a.get('history_lead_seconds', 0)
+            motion_started = time.monotonic() if history_lead else None
+            if motion_started is not None:
+                stats['total_duration'] = 0
+            else:
+                stats.pop('total_duration', None)
+            head = a.get('head', 0)
+            mapping = list(range(4))
+            mapping[0], mapping[head] = mapping[head], mapping[0]
+            status['print_task_config']['extruder_map_table'] = mapping
+            status['toolhead']['extruder'] = f'extruder{head}' if head else 'extruder'
+            jobs.insert(0,dict(job_id=str(len(jobs)+1),status='in_progress',start_time=time.time()-history_lead,filename=a['filename'],filament_used=0))
         if action=='motion':
             if a.get('count_usage',True):
                 stats['filament_used']+=a['length']
@@ -89,7 +158,12 @@ async def handler(r):
             stats['state']='cancelled';jobs[0].update(status='cancelled',end_time=time.time(),filament_used=a.get('history_total',stats['filament_used']))
         if action=='standby':
             stats.update(state='standby',filename='',filament_used=0)
-        msg=dict(status={'print_stats':stats},eventtime=time.monotonic()) if action!='motion' else dict(data=[[a['stamp'],1,a['length'],0,[0,0,0],[1,0,0]]])
+        eventtime = time.monotonic()
+        msg=dict(status={'print_stats':stats},eventtime=eventtime) if action!='motion' else dict(data=[[a['stamp'],1,a['length'],0,[0,0,0],[1,0,0]]])
+        if action=='start':
+            if motion_started is not None:
+                msg['status']['print_stats'] = dict(stats, total_duration=eventtime-motion_started)
+            msg['status'].update(print_task_config=status['print_task_config'], toolhead=status['toolhead'])
         if action=='resume' and a.get('omit_counter'):
             msg['status']['print_stats']={k:v for k,v in stats.items() if k!='filament_used'}
         for ws in list(clients):await ws.send_json(dict(method=method,params=msg))
@@ -114,8 +188,14 @@ async def handler(r):
             await asyncio.sleep(3.2)
         v={'jobs':jobs,'count':len(jobs)}
     elif path=='/printer/objects/list':v={'objects':list(status)}
-    elif path=='/printer/objects/query':v={'status':status}
-    elif path=='/ready':v=dict(motion_clients=len(clients),faults_used=faults['used'],capability_faults_used=faults['capability_used'],file_reads=faults.get('file_reads',0))
+    elif path=='/printer/objects/query':
+        eventtime = time.monotonic()
+        snapshot = dict(status)
+        if motion_started is not None and stats['state'] in ('printing', 'paused'):
+            snapshot['print_stats'] = dict(stats, total_duration=eventtime-motion_started)
+        v={'status':snapshot,'eventtime':eventtime}
+    elif path=='/ready':v=dict(motion_clients=len(clients),silent_motion_clients=len(silent_motion_sockets),
+                              faults_used=faults['used'],capability_faults_used=faults['capability_used'],file_reads=faults.get('file_reads',0))
     else:return web.Response(status=404)
     return web.json_response({'result':v})
 app=web.Application();app.router.add_route('*','/{tail:.*}',handler)

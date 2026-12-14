@@ -403,8 +403,9 @@ class UidAccounting:
         if type(sequence) is not int or sequence<0 or state not in ('active','completed','cancelled'):
             raise ValueError('Invalid event identity/state')
         stopped_sample = basis == 'last_motion_estimate'
-        if ((stopped_sample and state != 'cancelled')
-                or (not stopped_sample and basis not in ('executed_gcode','motion_estimate','completed_gcode','calculated_history'))
+        cancelled_counter = basis == 'cancelled_history_estimate'
+        if (((stopped_sample or cancelled_counter) and state != 'cancelled')
+                or (not (stopped_sample or cancelled_counter) and basis not in ('executed_gcode','motion_estimate','completed_gcode','calculated_history'))
                 or (basis in ('completed_gcode','calculated_history') and state!='completed')):
             raise ValueError('Cancellation/progress require executed usage, not full plan')
         if not isinstance(totals_mg,dict) or any(type(v) is not int or v<0 for v in totals_mg.values()):
@@ -421,7 +422,7 @@ class UidAccounting:
             if set(totals_mg)!={t['channel'] for t in tools}:raise AccountingConflict('Missing or unexpected tool totals')
             if source!=j['source']:raise AccountingConflict('Usage source reset/changed')
             if sequence<j['last_sequence']:return 'out_of_order'
-            if j['state']!='active':
+            if j['state']!='active' and not (cancelled_counter and j['state']=='review'):
                 if j['state']==state and all(totals_mg[t['channel']]==t['used_mg'] for t in tools):return 'duplicate'
                 raise AccountingConflict('Terminal job already accounted; review changed result')
             if stopped_sample:
@@ -433,8 +434,9 @@ class UidAccounting:
                     raise AccountingConflict('Final stop or saved motion sample unavailable')
             deltas={t['spool_id']:totals_mg[t['channel']]-t['used_mg'] for t in tools}
             if any(v<0 for v in deltas.values()):raise AccountingConflict('Cumulative counter decreased')
-            recovered = basis=='calculated_history' and callable(recovery_validator)
-            if basis=='calculated_history':
+            recovery_basis = basis in ('calculated_history', 'cancelled_history_estimate')
+            recovered = recovery_basis and callable(recovery_validator)
+            if recovery_basis:
                 if not recovered:raise AccountingConflict('Recovery validation required')
                 recovery_validator(j,tools)
             invalidated = self.invalidated_channels(key)

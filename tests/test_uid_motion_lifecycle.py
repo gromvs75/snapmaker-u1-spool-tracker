@@ -1,4 +1,5 @@
 import copy
+import time
 import pytest
 from test_uid_motion_adapter import bench, evidence, history
 from test_uid_accounting import snapshot
@@ -6,6 +7,9 @@ from tracker_uid_motion_lifecycle import MotionLifecycle
 from tracker_uid_motion_adapter import UidMotionAdapter
 from tracker_uid_accounting import TrackerUidService
 from tracker_uid_catalog import UidCatalog
+from tracker_uid_library import Library
+from tracker_forecast_context import print_context
+from tracker_user_tray import tray_model
 
 
 def start(life, pid, e, observed=1011):
@@ -18,6 +22,54 @@ def terminal(store, head=0):
     e = evidence(store, head)
     e['terminal_state'] = 'cancelled'
     return e
+
+
+@pytest.mark.parametrize('fault', [None, 'wrong_uid', 'conflict', 'wrong_job', 'disconnect', 'restart'])
+def test_stock_tag_estimate_keeps_t1_live_when_module_reading_is_stale(bench, fault):
+    store, catalog, fleet, adapter = bench
+    Library(adapter.service.accounting)
+    fleet.states = {'a': snapshot('a', {'1': '04112233', '3': '04AABBCC'})}
+    life = MotionLifecycle(adapter)
+    capture = evidence(store, head=1)
+    capture['start'] = catalog.inventory_snapshot('a', fleet.states)
+    key = life.start('a', filename='job.gcode', observed_at=1011,
+                     capture_id=capture['capture_id'], epoch=capture['epoch'],
+                     start=capture['start'], channels=['1', '3'])['job_key']
+    # Mirror the incident: continuity was already fenced when the module's
+    # observation became uncertain, but the stock capture kept its UID.
+    for channel in ('1', '3'):
+        fleet.states['a']['channels'][channel] = {'state': 'unknown', 'uid': None}
+    adapter.service.accounting.observe(fleet.states)
+    assert adapter.service.accounting.invalidated_channels(key) == {'1', '3'}
+    fleet.states['a']['channels']['1']['state'] = 'conflict' if fault == 'conflict' else 'stale'
+    monitor = {'a': dict(connected=True, state='printing', checked_at=time.time(),
+                         filename='different.gcode' if fault == 'wrong_job' else 'job.gcode')}
+    spool = catalog.spool('04112233')
+    spools = {spool['spool_id']: spool}
+    for used in (1.25, 2.5):
+        uid = '04AABBCC' if fault == 'wrong_uid' else '04112233'
+        life.live_usage('a', capture['epoch'], capture['capture_id'], {'1': used}, {'1': uid})
+        if fault == 'disconnect':
+            life.disconnected('a')
+        elif fault == 'restart':
+            life = MotionLifecycle(adapter)
+        samples = life.live_spool_usage(spools, monitor, include_stale_rfid=True)
+        if fault is None:
+            row, = samples.values()
+            assert row == dict(printer_id='a', tool='T1', used_g=used, remaining_g=500-used, state='live')
+            heads = [dict(channel=str(i), spool=spool if i == 1 else None) for i in range(4)]
+            context = print_context(life, 'a', monitor['a'], heads)
+            current, = context['rows']
+            assert current['after'] is None and current['live_remaining'] == 500-used
+            tray = tray_model(dict(selected_printer='a', printers={'a': dict(heads=heads, current_print=context)}), 'ru')
+            assert ('498,75' if used == 1.25 else '497,50') in tray['inventory_heads'][1]['title']
+            assert heads[1]['active_print_mg'] is None
+        else:
+            assert not samples
+        assert not life.live_spool_usage(spools, monitor)
+        assert not catalog.db.execute('SELECT * FROM uid_motion_live_usage').fetchall()
+        assert not catalog.db.execute('SELECT * FROM uid_debits').fetchall()
+        assert catalog.spool('04112233')['remaining_mg'] == 500000
 
 
 def test_two_quick_stopped_prints_of_same_file_keep_separate_receipts(bench):
@@ -118,6 +170,23 @@ def test_ambiguity_stays_blocked_when_history_page_changes(bench):
     life.history('a', [history('cancelled'), history('cancelled', ident='other', start=1012)])
     assert life.history('a', [history('cancelled')])[0]['status'] == 'review'
     assert c.spool('04112233')['remaining_mg'] == 500000
+
+
+def test_klipper_start_rejects_nearby_history_for_another_run_of_the_same_file(bench):
+    store, catalog, fleet, adapter = bench
+    life = MotionLifecycle(adapter)
+    capture = evidence(store)
+    key = life.start('a', filename='job.gcode', observed_at=1011,
+                     capture_id=capture['capture_id'], epoch=capture['epoch'],
+                     start=capture['start'], channels=['0'], printer_start_clock=90.67)['job_key']
+    old = history(ident='another-run', start=1010)
+    assert life.history('a', [old]) == []
+    assert life.history('a', [old], bind_only=True, printer_start_clock=80) == []
+    assert catalog.db.execute('SELECT history_key FROM uid_motion_captures WHERE key=?', (key,)).fetchone()[0] is None
+    current = history(ident='current-run', start=964.638)
+    assert life.history('a', [current], bind_only=True, printer_start_clock=90.7) == [{'status': 'bound'}]
+    assert life.history('a', [dict(old, status='cancelled')]) == []
+    assert not catalog.db.execute('SELECT 1 FROM uid_debits').fetchone()
 
 
 def test_collector_socket_exception_marks_job_invalid_and_reconnect_does_not_start(bench, monkeypatch):

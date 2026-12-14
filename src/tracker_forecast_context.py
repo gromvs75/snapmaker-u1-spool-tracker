@@ -52,7 +52,7 @@ def print_context(lifecycle, printer_id, monitor, heads):
     excluded = excluded_spools(lifecycle, printer_id, monitor, heads) if pending is None else set()
     active = monitor.get('state') in ('printing', 'paused', 'error')
     spools = {h['spool']['spool_id']: h['spool'] for h in heads if h['spool']}
-    readings = lifecycle.live_spool_usage(spools, {printer_id: monitor})
+    readings = lifecycle.live_spool_usage(spools, {printer_id: monitor}, include_stale_rfid=True)
     current = []
     for head in heads:
         spool = head['spool']

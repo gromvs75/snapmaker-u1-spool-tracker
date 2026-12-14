@@ -33,7 +33,8 @@ class UidMotionAdapter:
             raise ValueError('Capture identity unavailable')
         return json.dumps([epoch, capture_id])
 
-    def observe_start(self, printer_id, history, *, observed, capture_id, epoch, start, channels):
+    def observe_start(self, printer_id, history, *, observed, capture_id, epoch, start, channels,
+                      printer_start_clock=None):
         """Explicit observed start, never called retrospectively from history replay.
 
         channels includes every physical head allowed to feed during this capture,
@@ -42,9 +43,11 @@ class UidMotionAdapter:
         if observed is not True or history.get('status') != 'in_progress':
             key = job_key(printer_id, history['job_id'], str(history['start_time']))
             return self._review(key, 'Start was not observed')
-        return self.bind_active(printer_id, history, capture_id, epoch, start, channels, observed=True)
+        return self.bind_active(printer_id, history, capture_id, epoch, start, channels, observed=True,
+                                printer_start_clock=printer_start_clock)
 
-    def bind_active(self, printer_id, history, capture_id, epoch, start, channels, *, observed=False):
+    def bind_active(self, printer_id, history, capture_id, epoch, start, channels, *, observed=False,
+                    printer_start_clock=None):
         key = job_key(printer_id, history['job_id'], str(history['start_time']))
         try:
             for channel in channels:
@@ -52,10 +55,12 @@ class UidMotionAdapter:
                 if assigned and start.get('slots',{}).get(str(int(channel)+1))!=assigned['spool_id']:
                     raise ValueError('Manual material snapshot does not match assigned spool')
             source = self.source(epoch, capture_id)
-            context = json.dumps({'filename': history['filename'], 'start_time': history['start_time'],
-                                  'start': start, 'channels': sorted(channels), 'source': source,
-                                  'motion_start_observed': observed},
-                                 sort_keys=True, allow_nan=False)
+            context = {'filename': history['filename'], 'start_time': history['start_time'],
+                       'start': start, 'channels': sorted(channels), 'source': source,
+                       'motion_start_observed': observed}
+            if printer_start_clock is not None:
+                context['printer_start_clock'] = printer_start_clock
+            context = json.dumps(context, sort_keys=True, allow_nan=False)
             old = self.db.execute('SELECT context FROM uid_motion_starts WHERE job_key=?', (key,)).fetchone()
             if old and old[0] != context:
                 raise ValueError('Start evidence changed')

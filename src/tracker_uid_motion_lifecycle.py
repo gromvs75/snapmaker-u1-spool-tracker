@@ -7,6 +7,7 @@ import json
 import math
 import time
 import uuid
+from print_statistics import same_klipper_start
 from tool_mapping import physical_weights, validate_mapping
 from tracker_uid_accounting import job_key, mg
 from tracker_uid_recovery import Recovery, STOPPED, TERMINAL
@@ -19,6 +20,7 @@ class MotionLifecycle:
         self.session = uuid.uuid4().hex
         self.forecast_observations = {}
         self.live_estimates = {}
+        self.rfid_display_estimates = {}
         self.pending_cancellations = {}
         self.recovery = Recovery(self.db)
         from tracker_uid_replacements import Replacements
@@ -43,7 +45,7 @@ class MotionLifecycle:
             self.replacements.gap(row[0])
             adapter.observation_gap(row[0], 'Motion lifecycle restarted')
 
-    def start(self, printer_id, *, filename, observed_at, capture_id, epoch, start, channels):
+    def start(self, printer_id, *, filename, observed_at, capture_id, epoch, start, channels, printer_start_clock=None):
         if type(observed_at) not in (float, int) or not math.isfinite(observed_at) or observed_at <= 0 or not filename:
             raise ValueError('Invalid observed start')
         source = self.adapter.source(epoch, capture_id)
@@ -59,7 +61,8 @@ class MotionLifecycle:
             self._hold_cancelled_for_review(key, result)
         history = dict(job_id='capture:' + source, start_time=observed_at, filename=filename, status='in_progress')
         result = self.adapter.observe_start(printer_id, history, observed=True, capture_id=capture_id,
-                                            epoch=epoch, start=start, channels=channels)
+                                            epoch=epoch, start=start, channels=channels,
+                                            printer_start_clock=printer_start_clock)
         if result['status'] != 'started': return result
         with self.db:
             self.db.execute('INSERT OR IGNORE INTO uid_motion_captures(key,printer_id,source,observed,filename,session) VALUES(?,?,?,?,?,?)',
@@ -113,7 +116,8 @@ class MotionLifecycle:
         if history.get('status')!='in_progress':raise ValueError('Plan must be saved while job is active')
         if profile.get('filename')!=history['filename'] or profile.get('started_at')!=history['start_time']:
             raise ValueError('Profile/history mismatch')
-        self.history(printer_id,[history])
+        printer_start_clock = profile.get('printer_start_clock')
+        self.history(printer_id, [history], printer_start_clock=printer_start_clock)
         hk=job_key(printer_id,history['job_id'],str(float(history['start_time'])))
         capture=self.db.execute('SELECT key,session FROM uid_motion_captures WHERE history_key=?',(hk,)).fetchone()
         if capture is None:return 'pending_observed_start'
@@ -150,8 +154,11 @@ class MotionLifecycle:
             self.print_state.observe(row['key'],status)
             self.replacements.observe(row['key'],status,self.adapter.service.fleet.snapshot())
 
-    def live_usage(self, printer_id, epoch, capture_id, estimates):
+    def live_usage(self, printer_id, epoch, capture_id, estimates, stock_uids=None):
         source = self.adapter.source(epoch, capture_id)
+        display = self.rfid_display_estimates.get(printer_id)
+        if display and display[1] == source:
+            self.rfid_display_estimates.pop(printer_id, None)
         previous = self.live_estimates.get(printer_id)
         if estimates is None:
             if previous and previous[1] == source:
@@ -167,7 +174,14 @@ class MotionLifecycle:
         invalidated = self.adapter.service.accounting.invalidated_channels(key)
         saved = self.db.execute('SELECT totals_mg FROM uid_motion_live_usage WHERE job_key=?', (key,)).fetchone()
         previous_channels = json.loads(saved['totals_mg']).keys() if saved else set()
-        if not estimates.keys() <= tools or invalidated & (estimates.keys() | previous_channels):
+        if not estimates.keys() <= tools:
+            self.live_estimates.pop(printer_id, None)
+            return
+        if stock_uids:
+            self.rfid_display_estimates[printer_id] = (
+                key, source, {channel: (uid, mg(estimates[channel]))
+                              for channel, uid in stock_uids.items() if channel in estimates})
+        if invalidated & (estimates.keys() | previous_channels):
             self.live_estimates.pop(printer_id, None)
             return
         totals = json.dumps({channel: mg(grams) for channel, grams in estimates.items()}, sort_keys=True)
@@ -178,7 +192,7 @@ class MotionLifecycle:
                 (key, totals, time.time()))
         self.live_estimates[printer_id] = (key, source)
 
-    def live_spool_usage(self, spools, monitors):
+    def live_spool_usage(self, spools, monitors, *, include_stale_rfid=False):
         """Read in-progress usage per reserved spool while the final ledger settles."""
         now = time.time()
         result = {}
@@ -193,7 +207,7 @@ class MotionLifecycle:
             JOIN uid_spools s ON s.spool_id=t.spool_id
             JOIN json_each(sample.totals_mg) AS reading ON reading.key=t.channel
             WHERE j.state='active' AND reading.value>0''').fetchall()
-        if not readings:
+        if not readings and not (include_stale_rfid and self.rfid_display_estimates):
             return result
         uncertain = {row[0] for row in self.db.execute(
             "SELECT spool_id FROM uid_remote_outbox WHERE state IN ('sending','uncertain')")}
@@ -218,7 +232,45 @@ class MotionLifecycle:
                 result[sid] = dict(printer_id=pid, tool='T'+job['channel'], used_g=job['used_mg']/1000,
                     remaining_g=None if sid in uncertain else job['remaining_mg']/1000,
                     state='last' if job['invalidated'] else state)
+        if include_stale_rfid and self.rfid_display_estimates:
+            self._show_stock_uid_estimates(result, spools, monitors, uncertain, now)
         return result
+
+    def _show_stock_uid_estimates(self, result, spools, monitors, uncertain, now):
+        # Stock tag continuity can support an on-screen estimate while the
+        # module's reading is stale. It cannot change saved samples or planned usage.
+        fleet = self.adapter.service.fleet.snapshot()
+        for pid, (key, _, estimates) in self.rfid_display_estimates.items():
+            monitor = monitors.get(pid, {})
+            snapshot = fleet.get(pid, {})
+            if (not monitor.get('connected') or monitor.get('state') != 'printing'
+                    or not 0 <= now - monitor.get('checked_at', 0) < 5
+                    or snapshot.get('state') != 'ready'):
+                continue
+            channels = snapshot.get('channels', {})
+            stale = {channel for channel in estimates if channels.get(channel, {}).get('state') == 'stale'}
+            if not stale:
+                continue
+            rows = self.db.execute("""SELECT t.channel,t.uid,t.spool_id,t.used_mg,s.remaining_mg
+                FROM uid_jobs j JOIN uid_motion_captures c ON c.key=j.job_key
+                JOIN uid_job_tools t USING(job_key) JOIN uid_spools s ON s.spool_id=t.spool_id
+                JOIN uid_locations l ON l.printer_id=j.printer_id AND l.channel=t.channel AND l.uid=t.uid
+                WHERE j.job_key=? AND j.state='active' AND j.mapping_valid=1 AND c.filename=?
+                  AND s.uid=t.uid AND NOT EXISTS (
+                    SELECT 1 FROM uid_locations other WHERE other.uid=t.uid
+                        AND (other.printer_id<>l.printer_id OR other.channel<>l.channel))""",
+                (key, monitor.get('filename'))).fetchall()
+            for row in rows:
+                channel, sid = row['channel'], row['spool_id']
+                measurement = estimates.get(channel)
+                if channel not in stale or sid not in spools or sid in uncertain:
+                    continue
+                uid, used = measurement
+                if uid != row['uid'] or used <= 0:
+                    continue
+                remaining = max(0, row['remaining_mg'] - max(0, used - row['used_mg']))
+                result[sid] = dict(printer_id=pid, tool='T'+channel, used_g=used/1000,
+                                   remaining_g=remaining/1000, state='live')
 
     def pending_print_usage(self, printer_id, monitor, heads):
         """Estimated usage still to be booked by spool, or None if uncertain."""
@@ -316,6 +368,15 @@ class MotionLifecycle:
         # must not append a synthetic failure and invalidate an open form.
         if row['session']=='manual_history':
             return {'status':'held_manual_history'}
+        if history['status'] == 'cancelled':
+            outcome = self._finish(row['key'])
+            if outcome['status'] != 'review':
+                return outcome
+            try:
+                return self.recovery.calculate_cancelled(row['key'], status, digest,
+                    self.adapter.service.accounting, self.adapter.service.fleet.snapshot())
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                return {'status': 'review', 'reason': str(exc)}
         try:
             return self.recovery.calculate(row['key'],status,digest,self.adapter.service.accounting,self.adapter.service.fleet.snapshot())
         except (ValueError,KeyError,TypeError,IndexError) as exc:
@@ -326,6 +387,7 @@ class MotionLifecycle:
 
     def disconnected(self, printer_id, reason='Motion connection lost'):
         self.live_estimates.pop(printer_id, None)
+        self.rfid_display_estimates.pop(printer_id, None)
         self.replacements.gap(printer_id)
         self.adapter.observation_gap(printer_id, reason)
         for row in self.db.execute('''SELECT c.key,c.history FROM uid_motion_captures c
@@ -345,12 +407,12 @@ class MotionLifecycle:
             self.db.execute('UPDATE uid_motion_captures SET evidence=? WHERE key=?', (payload, row['key']))
         return self._finish(row['key'])
 
-    def history(self, printer_id, jobs, *, bind_only=False):
+    def history(self, printer_id, jobs, *, bind_only=False, printer_start_clock=None):
         """Process a complete polling batch; ambiguous matches never pick a winner.
 
-        The 30s bound matches the collector's existing wall-clock/profile check.
-        Both capture→job and job→capture must be unique. Clock skew outside the
-        bound requires review. Filename alone is never sufficient.
+        A verified live observation pairs the immutable history ID with the
+        same Klipper print start. Captures without Klipper timing keep the
+        legacy 30-second fallback. Both directions must be unambiguous.
         """
         unique = {}
         imported = []
@@ -369,14 +431,29 @@ class MotionLifecycle:
             unique[key] = job
         # Imported receipts already have a fenced 1.x identity. They cannot
         # be a start observation for a subsequent print with the same name.
-        captures = self.db.execute("SELECT * FROM uid_motion_captures WHERE printer_id=? AND session NOT IN ('legacy','manual_history')",
+        captures = self.db.execute("""SELECT c.*, j.state AS job_state, j.mapping_valid,
+            json_extract(s.context, '$.printer_start_clock') AS printer_start_clock
+            FROM uid_motion_captures c JOIN uid_jobs j ON j.job_key=c.key
+            LEFT JOIN uid_motion_starts s ON s.job_key=c.key
+            WHERE c.printer_id=? AND c.session NOT IN ('legacy','manual_history')""",
                                    (printer_id,)).fetchall()
         # A previously established history identity is immutable. It must not
         # compete with a new print of the same file inside the 30-second window.
         bound = {r['history_key'] for r in captures if r['history_key']}
-        candidates = {r['key']: [k for k,j in unique.items() if j['filename']==r['filename']
-            and (k==r['history_key'] if r['history_key'] else
-                 k not in bound and abs(j['start_time']-r['observed'])<=30)] for r in captures}
+        def matches(row, key, job):
+            if job['filename'] != row['filename']:
+                return False
+            if row['history_key']:
+                return key == row['history_key']
+            if key in bound:
+                return False
+            if row['printer_start_clock'] is None:
+                return abs(job['start_time'] - row['observed']) <= 30
+            return (len(unique) == 1 and job['status'] == 'in_progress'
+                    and row['session'] == self.session and row['job_state'] == 'active' and row['mapping_valid']
+                    and same_klipper_start(row['printer_start_clock'], printer_start_clock))
+
+        candidates = {row['key']: [key for key, job in unique.items() if matches(row, key, job)] for row in captures}
         results = imported
         for row in captures:
             if bind_only and row['history_key']:

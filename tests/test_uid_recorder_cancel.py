@@ -1,5 +1,6 @@
 """Exercise the production recorder, including packet arrival order and settling."""
 import copy
+import json
 import time
 import pytest
 
@@ -18,7 +19,7 @@ def motion(*rows):
 
 
 def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1,
-           initial_status=None, live_samples=None):
+           initial_status=None, live_samples=None, stock_samples=None):
     store, *_ = setup_plan(tmp_path)
     profile = make_evidence(store)['profile']
     clock = [1010.0]
@@ -28,9 +29,11 @@ def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1,
     class Lifecycle:
         def start(self, pid, **kw): starts.append(kw)
         def disconnected(self, *args): pass
-        def live_usage(self, pid, epoch, capture_id, amounts):
+        def live_usage(self, pid, epoch, capture_id, amounts, stock_uids=None):
             if live_samples is not None:
                 live_samples.append(amounts)
+            if stock_samples is not None and amounts:
+                stock_samples.append(stock_uids)
         def terminal(self, pid, e):
             received.append(copy.deepcopy(e))
             if retry and len(received)==1:
@@ -43,9 +46,16 @@ def record(tmp_path, monkeypatch, events, *, retry=False, expected_records=1,
              *[(0, {'id': n, 'result': {}}) for n in range(1, 5)],
              (0, status(state='printing', filename='job.gcode', filament_used=0)), *events]
     class Socket:
-        def send(self, payload): pass
+        probe = None
+        def send(self, payload):
+            request = json.loads(payload)
+            if request['method'] == 'objects/query':
+                self.probe = dict(id=request['id'], result={'status': {'webhooks': {'state': 'ready'}}})
         def receive(self):
             nonlocal profile
+            if self.probe is not None:
+                response, self.probe = self.probe, None
+                return response
             if queue:
                 dt, item = queue.pop(0)
                 clock[0] += dt
@@ -80,6 +90,23 @@ def test_live_motion_estimate_ignores_rfid_on_unused_heads(tmp_path, monkeypatch
     assert measured[0]['0'] == pytest.approx(.298, abs=.001)
     assert measured[1]['0'] == pytest.approx(.597, abs=.001)
     assert samples[-1] is None
+
+
+@pytest.mark.parametrize('duplicate', [False, True])
+def test_stock_uid_preview_requires_unique_unchanged_tag(tmp_path, monkeypatch, duplicate):
+    uid = [4, 17, 34, 51]
+    observed = {
+        'filament_feed left': {'extruder0': {
+            'module_exist': True, 'disable_auto': False, 'filament_detected': True}},
+        'filament_detect': {'state': [0, 0, 0, 0], 'info': [
+            {'CARD_UID': value} for value in (uid, 0, 0, uid if duplicate else 0)
+        ]},
+    }
+    samples = []
+    events = [(1, motion(move(1, 100))), (1, status(filament_used=100)),
+              (1, status(state='cancelled', filament_used=100))]
+    record(tmp_path, monkeypatch, events, initial_status=observed, stock_samples=samples)
+    assert samples == [({} if duplicate else {'0': '04112233'})]
 
 
 @pytest.mark.parametrize('fresh_profile',[True,False])

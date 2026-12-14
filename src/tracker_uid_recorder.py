@@ -16,12 +16,18 @@ import uuid
 from motion_analysis import HeadMotionSummary, MotionDataError
 from cancel_motion import CancellationMotionWindow
 from motion_allocation import provisional_allocation
+from print_statistics import klipper_print_start, same_klipper_start
 from feed_evidence import FeedEvidence
 from tag_evidence import TagEvidence, known_on_head
 from tool_mapping import validate_mapping, MappingError
 
 class StreamError(Exception):
     pass
+
+
+MOTION_PROBE_ID = 20
+MOTION_IDLE_SECONDS = 6
+MOTION_PROBE_TIMEOUT = 3
 
 
 def subscribe_motion(ws):
@@ -90,6 +96,8 @@ class MotionStreamRecorder:
         self._write('connecting', note='Experimental estimated accounting; uncertain jobs require review')
         pending = subscribe_motion(ws)
         subscription_deadline = time.monotonic() + 5
+        last_stream_message = time.monotonic()
+        probe_deadline = None
         last_check = 0
         summary = HeadMotionSummary()
         print_state = None
@@ -101,6 +109,7 @@ class MotionStreamRecorder:
         last_summary = 0
         spool_snapshot = None
         observed_start = None
+        printer_start_clock = None
         printer_total_mm = None
         counter_reset = False
         feed = FeedEvidence()
@@ -162,7 +171,12 @@ class MotionStreamRecorder:
                     or started_mid_print or observed_start is None
                     or isinstance(profile.get('started_at'), bool)
                     or not isinstance(profile.get('started_at'), (int, float))
-                    or abs(profile['started_at'] - observed_start) > 30):
+                    or not math.isfinite(profile['started_at'])):
+                return None
+            if printer_start_clock is not None:
+                if not same_klipper_start(printer_start_clock, profile.get('printer_start_clock')):
+                    return None
+            elif abs(profile['started_at'] - observed_start) > 30:
                 return None
             return profile
         def write_summary(note):
@@ -205,7 +219,17 @@ class MotionStreamRecorder:
                     or row['estimated_g'] is None
                 ):
                     return None
-            return {str(row['head']): row['estimated_g'] for row in motion}
+            totals = {str(row['head']): row['estimated_g'] for row in motion}
+            initial, final = tagged['initial'], tagged['final']
+            stock_uids = {}
+            if initial is not None and final is not None:
+                for row in motion:
+                    i = row['head']
+                    uid = initial[i]
+                    if (uid and final[i] == uid and final.count(uid) == initial.count(uid) == 1
+                            and not feeder['runouts'][i]):
+                        stock_uids[str(i)] = uid.upper()
+            return totals, stock_uids
 
         def terminal_snapshot(state):
             report = feed.report()
@@ -268,6 +292,15 @@ class MotionStreamRecorder:
             now = time.monotonic()
             if pending and now >= subscription_deadline:
                 raise StreamError("Timed out waiting for motion subscriptions")
+            if not pending:
+                if probe_deadline is not None and now >= probe_deadline:
+                    raise StreamError('Motion connection did not answer a Klipper status query')
+                if probe_deadline is None and now - last_stream_message >= MOTION_IDLE_SECONDS:
+                    # A powered-off U1 can leave the old WebSocket open. Query
+                    # Klipper over that socket so quiet healthy printers stay connected.
+                    ws.send(json.dumps(dict(id=MOTION_PROBE_ID, method='objects/query',
+                                            params={'objects': {'webhooks': ['state']}})).encode('utf-8'))
+                    probe_deadline = now + MOTION_PROBE_TIMEOUT
             if (not pending and estimated_start is not None and not start_ready
                     and print_state in ('printing', 'paused') and now - previous_attempt >= 1):
                 profile = getattr(self.store, '_motion_slicer_profile', None)
@@ -309,7 +342,8 @@ class MotionStreamRecorder:
                             completion_time = None
             if capture_id and now >= next_live_update and hasattr(self.lifecycle, 'live_usage'):
                 next_live_update = now + .5
-                update = (capture_id, live_estimate())
+                estimate = live_estimate()
+                update = (capture_id, *(estimate if estimate is not None else (None, {})))
                 if update != last_live_update:
                     self.lifecycle.live_usage(self.printer_id, capture_epoch, *update)
                     last_live_update = update
@@ -327,6 +361,14 @@ class MotionStreamRecorder:
                 continue
             if not isinstance(message, dict):
                 raise StreamError('Invalid notification')
+            if message.get('id') == MOTION_PROBE_ID:
+                if probe_deadline is not None:
+                    result = message.get('result', {})
+                    if result.get('status', {}).get('webhooks', {}).get('state') != 'ready':
+                        raise StreamError('Klipper is not ready on the motion connection')
+                    last_stream_message = time.monotonic()
+                    probe_deadline = None
+                continue
             if accept_subscription(message, pending):
                 self._write('subscription', id=message['id'], result=message['result'])
                 if message['id'] == 10:
@@ -345,6 +387,7 @@ class MotionStreamRecorder:
                             estimated_start = attachment_time - duration
                         spool_snapshot = self.store.read()
                 if not pending:
+                    last_stream_message = time.monotonic()
                     if self.on_subscribed:
                         self.on_subscribed()
                     self._write('subscribed', note='Subscriptions accepted; receipt of motion is not yet verified')
@@ -352,6 +395,8 @@ class MotionStreamRecorder:
             if method in ('notify_klippy_disconnected', 'notify_klippy_shutdown'):
                 raise StreamError('Klipper disconnected')
             if method == 'notify_tracker_status' or method in {f'notify_tracker_head_{i}' for i in range(4)}:
+                last_stream_message = time.monotonic()
+                probe_deadline = None
                 self._write('event', method=method, params=message.get('params'))
                 params = message.get('params')
                 if method == 'notify_tracker_status' and isinstance(params, dict):
@@ -398,6 +443,7 @@ class MotionStreamRecorder:
                             summary = HeadMotionSummary()
                             started_mid_print = False
                             observed_start = time.time()
+                            printer_start_clock = klipper_print_start(params.get('eventtime'), stats.get('total_duration'))
                             spool_snapshot = self.store.read()
                             printer_total_mm = None
                             counter_reset = False
@@ -424,6 +470,7 @@ class MotionStreamRecorder:
                             if self.lifecycle is not None and start_ready:
                                 self.lifecycle.start(self.printer_id, filename=start_filename,
                                     observed_at=observed_start, capture_id=capture_id, epoch=capture_epoch,
+                                    printer_start_clock=printer_start_clock,
                                     start=spool_snapshot, channels=self.channels if self.channels is not None else [str(i) for i in range(4) if spool_snapshot['slots'].get(str(i+1))])
                             completion_time = None
                             terminal = None

@@ -8,7 +8,7 @@ import signal
 import sys
 import threading
 
-VERSION = '2.2.5'
+VERSION = '2.2.6'
 
 
 def data_directory():

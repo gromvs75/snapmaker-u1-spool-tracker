@@ -4,6 +4,20 @@ Only committed estimated head allocations are attributable to heads. Manual
 per-spool reconciliations do not record a head and must never be guessed.
 """
 from datetime import datetime, timezone
+import math
+
+
+def klipper_print_start(eventtime, total_duration):
+    """Estimate the print start on the Klipper clock, independent of history time."""
+    if not all(type(value) in (float, int) and math.isfinite(value) for value in (eventtime, total_duration)):
+        return None
+    if not 0 <= total_duration <= eventtime:
+        return None
+    return eventtime - total_duration
+
+
+def same_klipper_start(first, second):
+    return all(type(value) in (float, int) for value in (first, second)) and abs(first - second) <= 1
 
 
 def summarize_prints(db):

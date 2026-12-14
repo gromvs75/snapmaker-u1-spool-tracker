@@ -14,6 +14,11 @@ import uuid
 from urllib.parse import urlsplit, urlunsplit
 
 
+U1_BINDING_OBJECTS = {'tracker_uid', 'filament_detect', 'filament_feed left', 'filament_feed right'} | {
+    f'filament_motion_sensor e{i}_filament' for i in range(4)
+}
+
+
 def canonical_uid(value):
     if not isinstance(value, str) or not re.fullmatch(r'(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{14}|[0-9a-fA-F]{20})', value):
         raise ValueError('Invalid UID')
@@ -202,22 +207,25 @@ class UidClient:
             raise TimeoutError('UID API timeout')
         # Ordinary printer telemetry is available even on stock firmware. Missing
         # UID is a capability result, never a fabricated successful UID reading.
-        objects = rpc('printer.objects.list', {})['objects']
-        if not isinstance(objects, list) or not {'print_stats', 'webhooks'} <= set(objects):
-            raise ConnectionError('Required printer objects unavailable')
-        has_uid = 'tracker_uid' in objects
-        query = {'print_stats': None, 'webhooks': None}
-        if has_uid: query['tracker_uid'] = None
-        if has_uid and 'filament_detect' in objects: query['filament_detect'] = None
-        for name in objects:
-            if name.startswith('filament_feed ') or name.startswith('filament_motion_sensor e'):
-                query[name] = None
+        def object_query():
+            objects = rpc('printer.objects.list', {})['objects']
+            if not isinstance(objects, list) or not {'print_stats', 'webhooks'} <= set(objects):
+                raise ConnectionError('Required printer objects unavailable')
+            query = {'print_stats': None, 'webhooks': None}
+            if 'tracker_uid' in objects:
+                query['tracker_uid'] = None
+                if 'filament_detect' in objects:
+                    query['filament_detect'] = None
+            for name in objects:
+                if name.startswith(('filament_feed ', 'filament_motion_sensor e')):
+                    query[name] = None
+            return query
 
-        def accept(result):
+        def accept(result, query):
             status = result['status']
             with self._lock:
                 self._accept_printer(status)
-                if has_uid:
+                if 'tracker_uid' in query:
                     try: self._accept(status['tracker_uid'], status)
                     except (KeyError, TypeError, ValueError):
                         # A malformed/unsupported UID response must not fall back to
@@ -230,9 +238,22 @@ class UidClient:
                 else:
                     with self._lock: self._state = 'module_missing'
 
-        accept(rpc('printer.objects.subscribe', {'objects': query}))
+        query = object_query()
+        accept(rpc('printer.objects.subscribe', {'objects': query}), query)
+        next_discovery = time.monotonic() + 5
         while not self._stop.is_set():
-            accept(rpc('printer.objects.query', {'objects': query}))
+            if not U1_BINDING_OBJECTS <= query.keys() and time.monotonic() >= next_discovery:
+                # RFID and feeder objects can appear independently after reboot.
+                # A ready RFID reader alone does not establish a loaded head.
+                discovered = object_query()
+                next_discovery = time.monotonic() + 5
+                if discovered != query:
+                    if ('tracker_uid' in query) != ('tracker_uid' in discovered):
+                        with self._lock:
+                            self._generation += 1
+                    query = discovered
+                    accept(rpc('printer.objects.subscribe', {'objects': query}), query)
+            accept(rpc('printer.objects.query', {'objects': query}), query)
             # Notifications wake the next full refresh; never merge partial deltas.
             deadline = time.monotonic() + self.poll_interval
             while not self._stop.is_set() and time.monotonic() < deadline:

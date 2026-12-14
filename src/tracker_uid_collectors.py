@@ -15,6 +15,7 @@ from gcode import parse_u1_gcode_handle,parse_filament_parameters_handle
 from tool_mapping import validate_mapping
 from tracker_uid_runtime import PrinterWorkers,ModelInventoryStore,history_read_timeout
 from tracker_uid_recorder import MotionStreamRecorder, StreamError, accept_subscription, subscribe_motion
+from print_statistics import klipper_print_start, same_klipper_start
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -48,7 +49,8 @@ class ReadOnlyMoonraker:
             if len(page['jobs'])<50 or start+50>=page.get('count',0):break
         return jobs
     def status(self):
-        return self.read('/printer/objects/query?print_stats&print_task_config&filament_feed%20left&filament_feed%20right&toolhead&webhooks')['status']
+        result = self.read('/printer/objects/query?print_stats&print_task_config&filament_feed%20left&filament_feed%20right&toolhead&webhooks')
+        return dict(result['status'], eventtime=result.get('eventtime'))
     def monitor_status(self):
         return self.read('/printer/objects/query?print_stats&toolhead&display_status&virtual_sdcard')['status']
     def inspect(self,filename):
@@ -138,7 +140,7 @@ def probe_motion(url):
 
 
 class ProfileHistory:
-    def __init__(self,client,store,profile_sink=None,terminal_sink=None,observation_sink=None,status_sink=None,guard_sink=None,history_sink=None,binding_sink=None):
+    def __init__(self,client,store,profile_sink=None,terminal_sink=None,observation_sink=None,status_sink=None,guard_sink=None,history_sink=None,binding_sink=None,active_sink=None):
         self.client = client
         self.store = store
         self.status_sink = status_sink
@@ -148,6 +150,9 @@ class ProfileHistory:
         self.terminal_sink = terminal_sink
         self.history_sink = history_sink
         self.binding_sink = binding_sink
+        self.active_sink = active_sink
+        self.verified_motion_start = None
+        self.bound_active_key = None
         self.last_history = None
         self.key = None
         self.error = None
@@ -170,6 +175,28 @@ class ProfileHistory:
             raise
         except Exception as exc:
             raise ProfileReadError(str(exc)) from exc
+
+    def confirm_motion_start(self, job, status, mapping):
+        key = self.identity(job)
+        if self.verified_motion_start and self.verified_motion_start[0] == key:
+            return self.verified_motion_start[1]
+        start = klipper_print_start(status.get('eventtime'), status['print_stats'].get('total_duration'))
+        if start is None:
+            return None
+        # Confirm the same unique live history ID around the status reads.
+        # A same-file reprint can change the ID before its status changes.
+        active = [row for row in self.client.history() if row.get('status') == 'in_progress']
+        if len(active) != 1 or self.identity(active[0]) != key:
+            return None
+        after = self.client.status()
+        stats = after['print_stats']
+        after_start = klipper_print_start(after.get('eventtime'), stats.get('total_duration'))
+        if (stats.get('state') not in ('printing', 'paused') or stats.get('filename') != job['filename']
+                or self.mapping(after) != mapping or not same_klipper_start(start, after_start)):
+            return None
+        self.verified_motion_start = (key, start)
+        return start
+
     def __call__(self):
         try:
             jobs=self.client.history()
@@ -199,6 +226,7 @@ class ProfileHistory:
                         or after.get('print_task_config')!=status.get('print_task_config')):
                     raise ValueError('Print changed during history/status boundary verification')
                 active=[j for j in jobs if j.get('status')=='in_progress' and j.get('filename')==stats.get('filename')]
+                status = after
             if stats.get('state') in ('printing','paused'):
                 if not active:
                     # Moonraker can publish print_stats before persisting its
@@ -208,11 +236,21 @@ class ProfileHistory:
                     raise ValueError('Unique active history identity unavailable')
                 job=active[0];key=self.identity(job);mapping,replenished=self.mapping(status)
                 if type(key[1]) not in (int,float) or not math.isfinite(key[1]) or key[1]<=0:raise ValueError('Invalid history start')
+                motion_start = self.confirm_motion_start(job, status, (mapping, replenished)) if self.active_sink else None
+                if motion_start is not None and self.bound_active_key != key:
+                    bound = self.active_sink(job, motion_start)
+                    if any(result['status'] == 'bound' for result in bound):
+                        self.bound_active_key = key
                 old=getattr(self.store,'_motion_slicer_profile',None)
                 if key!=self.key or old is None:
                     profile=self.inspect(job['filename'])
                     after=self.client.status()
                     latest=sorted(self.client.history(),key=lambda j:j.get('start_time',0),reverse=True)
+                    if motion_start is not None and after['print_stats'].get('state') in ('printing', 'paused'):
+                        latest = [row for row in latest if row.get('status') == 'in_progress']
+                        after_start = klipper_print_start(after.get('eventtime'), after['print_stats'].get('total_duration'))
+                        if len(latest) != 1 or not same_klipper_start(motion_start, after_start):
+                            raise ValueError('Active print changed during G-code verification')
                     if (after['print_stats'].get('filename')!=job['filename'] or after['print_stats'].get('state') not in ('printing','paused','complete','cancelled','error')
                             or self.mapping(after)!=(mapping,replenished) or not latest or self.identity(latest[0])!=key
                             or sum(self.identity(j)==key for j in latest)!=1):
@@ -224,6 +262,8 @@ class ProfileHistory:
                     raise ValueError('Automatic replacement mode changed during capture')
                 elif old['mapping']!=mapping:
                     raise ValueError('Tool mapping changed during capture')
+                if motion_start is not None and self.store._motion_slicer_profile.get('printer_start_clock') != motion_start:
+                    self.store._motion_slicer_profile = dict(self.store._motion_slicer_profile, printer_start_clock=motion_start)
                 if self.profile_sink:self.profile_sink(job,self.store._motion_slicer_profile)
                 if self.guard_sink:self.guard_sink(job,self.store._motion_slicer_profile)
                 if self.observation_sink:self.observation_sink(job,status)
@@ -238,18 +278,27 @@ class ProfileHistory:
                     self.observation_sink(latest[0],status)
             elif not (self.key and stats.get('filename')==self.key[2] and stats.get('state') in ('complete','cancelled','error')):
                 self.store._motion_slicer_profile=None;self.key=None
-            if self.terminal_sink and stats.get('state')=='complete':
+            terminal_status = {'complete': 'completed', 'cancelled': 'cancelled'}.get(stats.get('state'))
+            if self.terminal_sink and terminal_status:
                 latest=sorted(jobs,key=lambda j:j.get('start_time',0),reverse=True)
                 if self.observation_sink and latest and latest[0].get('filename')==stats.get('filename') and latest[0].get('status')=='completed':self.observation_sink(latest[0],status)
-                if (latest and latest[0].get('status')=='completed' and latest[0].get('filename')==stats.get('filename')
+                if (latest and latest[0].get('status')==terminal_status and latest[0].get('filename')==stats.get('filename')
                         and self.identity(latest[0]) not in self.terminal_done and time.monotonic()-self.terminal_checked>=5):
                     self.terminal_checked=time.monotonic()
                     # Refetch the file: a reused filename is not the saved plan.
                     verified=self.inspect(latest[0]['filename'])
                     after=self.client.status()
-                    if (after.get('print_stats',{}).get('state')=='complete' and after['print_stats'].get('filename')==stats.get('filename') and after.get('print_task_config')==status.get('print_task_config') and all(after.get(k)==v for k,v in status.items() if k.startswith('filament_feed '))):
-                        outcome=self.terminal_sink(latest[0],status,verified['file_sha256'])
-                        if outcome.get('status') in ('applied','duplicate'):self.terminal_done.add(self.identity(latest[0]))
+                    if (after.get('print_stats',{}).get('state')==stats['state']
+                            and after['print_stats'].get('filename')==stats.get('filename')
+                            and after.get('print_task_config')==status.get('print_task_config')
+                            and all(after.get(k)==v for k,v in status.items() if k.startswith('filament_feed '))):
+                        if terminal_status == 'cancelled':
+                            end = sorted(self.client.history(), key=lambda j:j.get('start_time',0), reverse=True)
+                            if not end or end[0] != latest[0] or sum(self.identity(j)==self.identity(end[0]) for j in end)!=1:
+                                return jobs
+                        outcome=self.terminal_sink(latest[0],after,verified['file_sha256'])
+                        if outcome.get('status') in ('applied','duplicate','resolved_without_debit','held_manual_history'):
+                            self.terminal_done.add(self.identity(latest[0]))
             self.error=None
             return jobs
         except Exception as exc:
@@ -268,6 +317,7 @@ def create_workers(owner,printer,directory):
     client=ReadOnlyMoonraker(printer['url']);history=ProfileHistory(client,store,lambda job,profile:owner.call('recovery_profile',printer['id'],job,profile),lambda job,status,digest:owner.call('recovery_terminal',printer['id'],job,status,digest),lambda job,status:owner.call('replacement_observe',printer['id'],job,status))
     history.history_sink=lambda jobs:owner.call('observe_history',printer['id'],jobs)
     history.binding_sink=lambda jobs:owner.call('history',printer['id'],jobs)
+    history.active_sink=lambda job, start:owner.call('history', printer['id'], [job], bind_only=True, printer_start_clock=start)
     status_client=ReadOnlyMoonraker(printer['url'])
     def recorder(proxy, pid):
         return MotionStreamRecorder(store, proxy, pid, on_subscribed=worker.motion_subscribed)

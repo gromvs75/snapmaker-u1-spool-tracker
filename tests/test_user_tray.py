@@ -79,3 +79,18 @@ def test_tray_shows_slice_usage_without_guessed_head_balances():
     assert model['status'] == 'unknown' and '94,19 г' in model['forecast']
     assert 'Стол 3' in model['forecast'] and 'окне подготовки Orca' in model['mapping']
     assert all('после' not in head['title'] for head in model['heads'])
+
+
+def test_tray_recommends_first_match_without_replacing_current_spool():
+    e = entry([78], plate=1, colors=['#FFFFFF'], filament_types=['PLA'])
+    stock = [dict(spool_id=str(mass), name='White '+str(mass), remaining_mg=mass*1000,
+                  details=dict(material='PLA', color='#ffffff', storage_location='Бокс №2'))
+             for mass in (150, 96)]
+    snapshot = enrich(dict(entries=[e], latest=e['source']), dict(
+        printers={'u1': dict(heads=heads(43000))}, selected_printer='u1',
+        safety_margin_g=10, accounted={}, available=stock))
+    model = tray_model(snapshot)
+    row, = model['next_heads']
+    assert row['status'] == 'shortage' and '45,00 г' in row['title']
+    assert row['replacement']['title'] == 'T0 · Замена · White 96 · 96,00 г · После ≈ 18,00 г · Бокс №2'
+    assert '43,0 г' in model['inventory_heads'][0]['title']

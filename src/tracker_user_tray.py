@@ -64,8 +64,16 @@ def tray_model(snapshot, language="ru"):
             else:
                 title += ' · ' + text['deficit'] + ' ' + weight(row['deficit'], 2)
         if row and row.get('provisional'):title+=' · '+split['saved']
-        heads.append(dict(title=title, color=(spool.get('details', {}).get('color') or None) if spool else None,
-                          status=row['status'] if row else None))
+        head_item = dict(title=title, color=(spool.get('details', {}).get('color') or None) if spool else None,
+                         status=row['status'] if row else None)
+        if row and row.get('replacements'):
+            best = row['replacements'][0]
+            caption = {'ru': 'Замена', 'en': 'Replacement', 'de': 'Ersatz',
+                       'uk': 'Заміна', 'es': 'Repuesto'}[language]
+            parts = [f"T{i} · {caption}", best['name'], weight(best['remaining'], 2),
+                     text['after'] + ' ' + weight(best['after'], 2), best['storage_location']]
+            head_item['replacement'] = dict(title=' · '.join(p for p in parts if p), color=best['color'])
+        heads.append(head_item)
     # Keep the ordinary slice event independent of the open Orca dialog.
     event = entry
     if printer.get('orca_source'):
@@ -112,6 +120,10 @@ def build_menu(model, show, forecast, quit):
         item=pystray.MenuItem(head['title'],forecast)
         item._tracker_toolhead=True;item._tracker_color=head['color'];item._tracker_status=head['status']
         items.append(item)
+        if head.get('replacement'):
+            hint = pystray.MenuItem(head['replacement']['title'], forecast)
+            hint._tracker_material_color = head['replacement']['color']
+            items.append(hint)
     items.extend([pystray.Menu.SEPARATOR,pystray.MenuItem(text['open'],show,default=True),
                   pystray.MenuItem(text['configure'],show),pystray.MenuItem(text['quit'],quit)])
     return pystray.Menu(*items)

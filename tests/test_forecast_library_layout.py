@@ -39,7 +39,8 @@ def test_imported_forecast_and_library_fit_all_languages(tmp_path):
             page.wait_for_function("document.getElementById('forecast-status').textContent.includes('По прогнозу хватает с резервом')")
             assert page.locator('.forecast-mapping').text_content() == 'По нарезке · исходные головки'
             assert page.locator('#desktop-forecast-materials > span').all_text_contents() == [
-                'Материал 1 · 15,08 гр. → T0', 'Материал 2 · 2,36 гр. → T1']
+                'Материал 1 · 15,08 гр. → T0 · После печати ≈ 556,52 гр. · По сохранённому назначению',
+                'Материал 2 · 2,36 гр. → T1 · После печати ≈ 193,46 гр. · По сохранённому назначению']
             forecast.orca = SimpleNamespace(read=lambda *_: PreprintSelection(
                 pid, ready['source'], ready['sha256'], {1: '2', 2: '0'}))
             forecast.poll()
@@ -47,7 +48,9 @@ def test_imported_forecast_and_library_fit_all_languages(tmp_path):
             assert page.locator('.forecast-mapping').text_content() == 'По назначениям Orca'
             assert 'Стол 2' in page.locator('#forecast-single').inner_text()
             materials = page.locator('#desktop-forecast-materials > span')
-            assert materials.all_text_contents() == ['Материал 1 · 15,08 гр. → T2', 'Материал 2 · 2,36 гр. → T0']
+            assert materials.all_text_contents() == [
+                'Материал 1 · 15,08 гр. → T2 · После печати ≈ 818,49 гр. · По сохранённому назначению',
+                'Материал 2 · 2,36 гр. → T0 · После печати ≈ 569,24 гр. · По сохранённому назначению']
             colors = page.locator('.forecast-material-color')
             assert [colors.nth(i).get_attribute('title') for i in range(2)] == ['#FD8008', '#000000']
             previews = page.locator('#sidebar-slots .sidebar-slot')
@@ -91,7 +94,7 @@ def test_imported_forecast_and_library_fit_all_languages(tmp_path):
             forecast.poll()
             page.wait_for_function("document.querySelectorAll('.sidebar-slot')[3].textContent.includes('По назначениям Orca 2,36')")
             assert previews.nth(1).locator('.dash-head-forecast').count() == 0
-            assert 'После ≈ 884,2' in previews.nth(3).locator('.dash-head-forecast').inner_text()
+            assert 'После печати ≈ 884,22' in previews.nth(3).locator('.dash-head-forecast').inner_text()
             assert not errors
             browser.close()
         assert not s.connected and s.call('inspect')['debits']==[]

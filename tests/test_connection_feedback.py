@@ -16,6 +16,7 @@ def test_probe_progress_success_failure_and_stale_target(tmp_path,monkeypatch):
             return {'print_stats':{'state':'standby'}}
         def read(self,path):return {'objects':[]}
     monkeypatch.setattr('tracker_uid_collectors.ReadOnlyMoonraker',Probe)
+    monkeypatch.setattr('tracker_uid_collectors.probe_motion',lambda url:'subscribed')
     app=Session(tmp_path/'profile',fleet_factory=Fleet,allowed_urls=['http://127.0.0.1:19101'])
     app.call('save_settings',values={'printers':[dict(id='a',name='A',url='http://127.0.0.1:19101')]},expected_revision=app.call('settings')['revision'])
     server=serve(app,app.fleet);thread=threading.Thread(target=server.serve_forever);thread.start()

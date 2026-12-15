@@ -73,7 +73,7 @@ def test_two_printers_status_survives_missing_uid_motion_and_history(tmp_path):
         try:
             s.call('save_settings', values={'printers':[dict(id='a', name='A', url=url_a), dict(id='b', name='B', url=url_b)]}, expected_revision=s.call('settings')['revision'])
             assert monitor()['state'] == 'disabled'
-            assert s.call('test_printer', url=url_a) == dict(state='printing', uid_available=False)
+            assert s.call('test_printer', url=url_a) == dict(state='printing', uid_available=False, motion_state='unavailable')
             s.call('connect_printers', confirmed=True)
             wait(lambda: monitor()['state'] == 'printing')
             assert monitor()['filename'] == 'a.gcode' and monitor()['active_head'] == 3

@@ -220,3 +220,136 @@ def test_archive_queue_and_candidate_guards(inventory):
     tags=Tags(l.accounting)
     with pytest.raises(ValueError,match='архива'):tags._candidate(dict(l.db.execute('SELECT * FROM uid_spools WHERE spool_id=?',(sid,)).fetchone()),'a','0')
     assert l.db.execute('SELECT state FROM uid_remote_outbox').fetchone()[0]=='sent'
+
+
+def test_graphite_statistics_cards_and_printer_controls(tmp_path):
+    app = Session(tmp_path / 'profile', allowed_urls=[], fleet_factory=Fleet)
+    printer = dict(id='a', name='U1', url='http://127.0.0.1:19101')
+    app.call('save_settings', values=dict(printers=[printer], selected_printer='a', language='ru'),
+             expected_revision=app.call('settings')['revision'])
+    spools = [
+        ('eSUN PETG Basic', '#2ca882', 0),
+        ('Snapmaker PLA SnapSpeed', '#ffffff', 47900),
+        ('eSUN Basic', '#000000', 14600),
+        ('eSUN Basic', '#f89135', 49700),
+        ('eSUN PLA PLA+', '', 121900),
+    ]
+    names, amounts = {}, {}
+    for name, color, amount in spools:
+        sid = app.call('create_spool', name, 500, details={'color': color})['spool_id']
+        names[sid], amounts[sid] = name, amount
+    data = dict(
+        printer_id='a', total_mg=234100, counts=dict(completed=17, cancelled=1, resolved=1),
+        spool_names=names, by_spool=amounts,
+        head_mg=[30650, 79150, 44700, 35900], unattributed_mg=43700,
+        by_basis=dict(motion_estimate=117100, calculated_history=73300,
+                      manual_reconciliation=40750, unknown=2950),
+        by_month={'2026-12': 234100})
+    server = serve(app, app.fleet)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    screens = Path('output/spool-tools')
+    screens.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport=dict(width=1160, height=1080))
+            page.set_default_timeout(5000)
+            errors = []
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            page.route('**/api/desktop/statistics', lambda route: route.fulfill(json=data))
+            latest = dict(job_key='last', filename='Base_PLA_28m21s.gcode', start_time=1797318000,
+                          status='committed', accounting_method='motion_estimate', accounted_g=22.1,
+                          accounted_by_spool=dict(zip(list(names)[1:], [0, 0, 0, 22.1])))
+            def with_latest(route):
+                response = route.fetch()
+                snapshot = response.json()
+                snapshot['runs']['last'] = latest
+                route.fulfill(response=response, json=snapshot)
+            page.route('**/api/desktop/data', with_latest)
+            page.goto(f'http://127.0.0.1:{server.server_port}/desktop')
+            ui = page.locator
+            page.wait_for_function("desktopFormData?.selected_printer==='a'")
+            assert ui('#desktop-printer-picker').is_visible()
+            assert ui('#view-overview .graphite-pagehead').count() == 0
+            card = ui('.gd-latest-card')
+            card.locator('.latest-summary').wait_for()
+            assert card.evaluate("""el => {
+                const s = getComputedStyle(el);
+                return parseFloat(s.borderWidth)>0 && parseFloat(s.paddingLeft)>0
+                    && s.backgroundColor!=='rgba(0, 0, 0, 0)' && el.scrollWidth<=el.clientWidth;
+            }""")
+            assert card.locator('.latest-summary strong').inner_text() == '22,1 гр.'
+            assert card.locator('.latest-amount').count() == 4
+            assert card.locator('.spool-picker-dot').evaluate_all('els => els.map(el => el.style.backgroundColor)') == [
+                'rgb(255, 255, 255)', 'rgb(0, 0, 0)', 'rgb(248, 145, 53)', '']
+            assert 'Оценка по движению' in card.inner_text()
+            card.screenshot(path=screens / 'latest-print.png')
+            latest.update(filename='PLA' * 40 + '.gcode', status='review')
+            page.set_viewport_size(dict(width=480, height=900))
+            page.evaluate('() => loadData()')
+            card.get_by_text('Частичный учёт — требуется проверка').wait_for()
+            assert card.evaluate('el => el.scrollWidth <= el.clientWidth')
+            page.set_viewport_size(dict(width=1160, height=1080))
+            ui('#nav-settings').click()
+            ui('[data-settings-section=printer]').click()
+            button = ui('#heads-read')
+            assert button.is_visible()
+            assert button.evaluate("""button => {
+                const s = getComputedStyle(button);
+                return parseFloat(s.borderWidth)>0 && s.borderColor!=='rgba(0, 0, 0, 0)'
+                    && s.backgroundColor!=='rgba(0, 0, 0, 0)';
+            }""")
+            ui('.graphite-connection-section').screenshot(path=screens / 'counters-button.png')
+            ui('#nav-history').click()
+            toggle = ui('#desktop-statistics > summary')
+            toggle.click()
+            more = ui('.gd-stat-more > summary')
+            more.click()
+            page.mouse.move(0, 0)
+            assert ui('.gd-stat-metrics dd').all_text_contents() == ['234,1 гр.', '17', '1', '1']
+            cards = ui('.gd-stat-grid section')
+            assert cards.count() == 4
+            assert cards.first.locator('tr').count() == 5
+            dots = ui('#desktop-statistics .spool-picker-dot')
+            assert dots.count() == 5
+            assert dots.evaluate_all('els => els.map(el => el.style.backgroundColor)') == [
+                'rgb(44, 168, 130)', 'rgb(255, 255, 255)', 'rgb(0, 0, 0)', 'rgb(248, 145, 53)', '']
+            assert dots.nth(3).get_attribute('aria-label') == 'Цвет #f89135'
+            assert dots.last.get_attribute('title') == 'Цвет не задан'
+            assert cards.first.locator('.spool-picker-dot-unknown').count() == 1
+            assert '43,7' in cards.nth(1).inner_text()
+            assert '117,1' in cards.nth(2).inner_text()
+            assert '2026-12' in cards.last.inner_text()
+            assert cards.first.locator('.gd-stat-track div').first.evaluate('el => el.style.width') == '0%'
+            assert cards.last.locator('.gd-stat-track div').evaluate('el => el.style.width') == '100%'
+            ui('#desktop-statistics').screenshot(path=screens / 'statistics.png')
+            toggle.click()
+            assert not cards.last.is_visible()
+            names[next(iter(names))] = 'PLA' * 40
+            with page.expect_response('**/api/desktop/statistics'):
+                toggle.click()
+            page.wait_for_function("document.querySelector('.gd-stat-grid').textContent.includes('PLA'.repeat(40))")
+            assert cards.last.is_visible()
+            page.set_viewport_size(dict(width=480, height=900))
+            assert cards.nth(1).bounding_box()['y'] > cards.first.bounding_box()['y']
+            assert ui('#desktop-statistics').evaluate('s => s.scrollWidth <= s.clientWidth')
+            ui('#lang-picker').select_option('en')
+            cards.last.get_by_text('By month (UTC)').wait_for()
+            assert dots.last.get_attribute('aria-label') == 'Color not set'
+            more.click()
+            assert not cards.last.is_visible()
+            toggle.click()
+            data.update(total_mg=0, by_spool={}, counts={}, by_month={}, by_basis={},
+                        head_mg=[0]*4, unattributed_mg=0)
+            toggle.click()
+            cards.first.get_by_text('No deductions').wait_for()
+            assert cards.nth(1).locator('.gd-stat-track div').evaluate_all(
+                'bars => bars.every(el => el.style.width === "0%")')
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+        app.close()

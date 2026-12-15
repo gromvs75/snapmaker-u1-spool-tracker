@@ -49,7 +49,7 @@ def test_only_new_slice_opens_menu_when_tracker_is_in_background(monkeypatch, vi
     app.isActive = lambda: app.active
     monkeypatch.setitem(sys.modules, 'AppKit', SimpleNamespace(
         NSApplication=SimpleNamespace(sharedApplication=lambda: app)))
-    monkeypatch.setattr(tracker_user_tray, 'tray_model', lambda snapshot: snapshot)
+    monkeypatch.setattr(tracker_user_tray, 'tray_model', lambda snapshot, language: dict(snapshot, language=language))
     monkeypatch.setattr(tracker_user_tray, 'create_tray_icon', lambda status: status)
     def menu(model, *actions):
         updates.append(model)
@@ -62,6 +62,7 @@ def test_only_new_slice_opens_menu_when_tracker_is_in_background(monkeypatch, vi
               dict(status='ok', event=('new', 120, 'hash-2')),
               dict(status='shortage', event=('new', 120, 'hash-2'))]
     shell = object.__new__(UidWindow)
+    shell._language_reader = lambda: 'ru'
     shell._started_at_ns = 100
     shell._ready, shell._quitting, shell._menu_presented = True, False, False
     shell._forecast = SimpleNamespace(snapshot=lambda: models.pop(0))
@@ -86,7 +87,7 @@ def test_orca_remap_opens_forecast_once(monkeypatch, delay_until_closed):
     import tracker_user_tray
 
     monkeypatch.setattr(sys, 'platform', 'darwin')
-    monkeypatch.setattr(tracker_user_tray, 'tray_model', lambda snapshot: snapshot)
+    monkeypatch.setattr(tracker_user_tray, 'tray_model', lambda snapshot, language: dict(snapshot, language=language))
     monkeypatch.setattr(tracker_user_tray, 'create_tray_icon', lambda status: status)
     monkeypatch.setattr(tracker_user_tray, 'build_menu', lambda model, *actions: model)
     clicks = []
@@ -126,6 +127,7 @@ def test_orca_remap_opens_forecast_once(monkeypatch, delay_until_closed):
         index += 1
 
     shell = object.__new__(UidWindow)
+    shell._language_reader = lambda: 'ru'
     shell._started_at_ns = 100
     shell._quitting = shell._menu_presented = False
     shell._can_popup_forecast = lambda: True

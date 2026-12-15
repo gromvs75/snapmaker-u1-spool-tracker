@@ -112,8 +112,8 @@ class UidWindow:
         last = last_event = last_orca = None
 
         def refresh(model, notification):
-            nonlocal last
-            if self._quitting or self._menu_presented:return
+            nonlocal last, last_event
+            if self._quitting or self._menu_presented or model == last:return
             if notification == 'Orca head assignment change':
                 current = self._tray_model()
                 if current.get('orca_event') != model['orca_event']:
@@ -123,10 +123,18 @@ class UidWindow:
             from tracker_tray_locale import normalize
             if model["language"] != normalize(self._language_reader()):
                 return
+            # Several samples can queue before Cocoa renders its first menu.
+            # Compare with the last rendered event, skipping startup rediscovery.
+            event = model['event']
+            if (sys.platform == 'darwin' and not notification and last is not None
+                    and event and event != last_event and event[1] > self._started_at_ns):
+                notification = 'newly completed slice'
             tray.menu = build_menu(model, self.show, self.show_forecast, self.quit)
             tray.icon = create_tray_icon(model['status'])
             # Commit only after native refresh; skipped menus are retried.
             last = model
+            if event:
+                last_event = event
             if not notification or not self._can_popup_forecast():
                 return
             logger = logging.getLogger('tracker20')
@@ -143,13 +151,7 @@ class UidWindow:
             try:
                 model=self._tray_model()
                 if model!=last:
-                    # Rediscovery goes pending -> ready after startup as well.
-                    # It is not a new slicing event and must not open a modal
-                    # NSMenu during the window's first presentation.
-                    event = model['event']
                     notification = None
-                    if last is not None and event and event != last_event and event[1] > self._started_at_ns:
-                        notification = 'newly completed slice'
                     orca = model.get('orca_event')
                     if orca:
                         if last_orca and orca[0] == last_orca[0] and orca[1] != last_orca[1]:
@@ -160,8 +162,6 @@ class UidWindow:
                         AppHelper.callAfter(refresh, model, notification)
                     else:
                         refresh(model, None)
-                    if event:
-                        last_event = event
             except Exception:logging.getLogger('tracker20').exception('Tray forecast refresh failed')
             self._tray_stop.wait(1)
 

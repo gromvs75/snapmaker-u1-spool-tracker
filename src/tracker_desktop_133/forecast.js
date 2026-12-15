@@ -5,7 +5,7 @@
  document.querySelector('#slice-forecast .forecast-meta').after(source);
  const provisional=node('p');provisional.id='desktop-forecast-provisional';provisional.className='forecast-footnote';source.after(provisional);
  window.desktopForecastSource=(entry,data)=>{
-  source.textContent=entry?text('Источник','Source','Quelle','Джерело','Origen')+': Snorca · '+entry.source_label:'';
+  source.textContent=entry?'Snorca · '+entry.source_label:'';
   source.title=entry?.source||'';
   provisional.hidden=!entry?.provisional;
   provisional.textContent=entry?.provisional?text(

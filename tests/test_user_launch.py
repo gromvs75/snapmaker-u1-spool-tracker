@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import re
 import threading
 from urllib.request import Request, urlopen
@@ -16,7 +17,8 @@ def test_user_data_separate_and_override(tmp_path, monkeypatch):
     assert data_directory().name == 'Snapmaker Tracker 2.1'
     monkeypatch.setenv('TRACKER20_DATA_DIR', str(tmp_path))
     assert data_directory() == tmp_path
-    assert build_info()['version'] == '2.1.1'
+    manifest = json.loads((Path(__file__).resolve().parents[1] / 'SOURCE-MANIFEST.json').read_text())
+    assert build_info()['version'] == manifest['version']
     assert main(['--data','ignored-lab-directory']) == 2
     assert not (tmp_path/'tracker.sqlite').exists()
 

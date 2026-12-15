@@ -14,19 +14,15 @@
   Object.assign(link,{href,target:'_blank',rel:'noopener noreferrer'});
   return label(link,...translations);
  }
- const developerLink=()=>externalLink('https://app.replixcast.com','graphite-developer',
+ const developerLink=externalLink('https://app.replixcast.com','graphite-developer',
   'Создано ReplixCast','Made by ReplixCast','Entwickelt von ReplixCast','Створено ReplixCast','Creado por ReplixCast');
- const supportButton=()=>externalLink('https://ko-fi.com/replixcast','graphite-support-button',
+ const supportButton=externalLink('https://ko-fi.com/replixcast','graphite-support-button',
   'Поддержать на Ko-fi','Support on Ko-fi','Auf Ko-fi unterstützen',
   'Підтримати на Ko-fi','Apoyar en Ko-fi');
- const support=node('div',undefined,'graphite-about-support');
- support.append(supportButton(),
-  label(node('small'),'Разовые донаты и ежемесячная поддержка','One-time donations and monthly support',
-   'Einmalige Spenden und monatliche Unterstützung','Разові донати та щомісячна підтримка','Donaciones puntuales y apoyo mensual'));
- const credit=node('div',undefined,'graphite-about-credit');credit.append(developerLink(),support);oldBrand.append(credit);
- const footerCredit=node('div',undefined,'graphite-footer-credit');
- footerCredit.append(developerLink(),supportButton());
- document.querySelector('.graphite-footer').append(footerCredit,about);
+ const credit=node('div',undefined,'graphite-about-credit');credit.append(developerLink);oldBrand.append(credit);
+ const footerActions=node('div',undefined,'graphite-footer-actions');
+ footerActions.append(supportButton,about);
+ document.querySelector('.graphite-footer').append(footerActions);
  const printerLabel=context.querySelector('label');printerLabel.classList.add('graphite-printer-label');
  // Keep the accessible label while replacing its visual text with a printer glyph.
  printerLabel.setAttribute('aria-label',printerLabel.textContent);
@@ -111,9 +107,7 @@
  const address=el('printer-host').parentElement;
  for(const [id,words] of [['printer-host',['Адрес Moonraker','Moonraker address','Moonraker-Adresse','Адреса Moonraker','Dirección Moonraker']],['printer-port',['Порт','Port','Port','Порт','Puerto']]]){const input=el(id),field=node('label');field.append(label(node('span'),...words),input);address.append(field)}
  bindings.push(()=>{el('printer-title').textContent=t('Принтер','Printer','Drucker','Принтер','Impresora');el('printer-help').textContent=t('Параметры выбранного U1 и состояние соединения','Selected U1 settings and connection status','Einstellungen des gewählten U1 und Verbindungsstatus','Параметри вибраного U1 та стан з’єднання','Ajustes del U1 seleccionado y estado de conexión')});
- const overviewHead=heading('graphite-overview-heading',['Обзор','Overview','Übersicht','Огляд','Resumen'],['','','','','']);el('view-overview').prepend(overviewHead);
  const headsTitle=node('div',undefined,'graphite-heads-heading'),assign=node('button');assign.type='button';label(assign,'Назначения →','Assignments →','Zuweisungen →','Призначення →','Asignaciones →');assign.onclick=()=>{el('nav-spools').click();document.querySelector('[data-inventory-tab=slots]').click()};headsTitle.append(label(node('h3'),'Головки и катушки','Toolheads and spools','Druckköpfe und Spulen','Голівки й котушки','Cabezales y bobinas'),assign);el('sidebar-slots').before(headsTitle);
- bindings.push(()=>{overviewHead.querySelector('p').textContent=desktopFormData?.printers?.find(p=>p.id===desktopFormData.selected_printer)?.name||''});
  const historyHead=heading('graphite-history-heading',['История','History','Verlauf','Історія','Historial'],['Сохранённые планы, учтённый расход и задания для проверки','Saved plans, accounted usage and jobs to review','Gespeicherte Pläne, erfasster Verbrauch und zu prüfende Aufträge','Збережені плани, враховані витрати й завдання для перевірки','Planes guardados, consumo contabilizado y trabajos para revisar']);el('view-history').prepend(historyHead);
  const baseHistory=renderHistory;
  renderHistory=(data,force=false)=>{
@@ -141,7 +135,7 @@
  window.desktopInventoryLoaded=data=>{loaded(data);library(data);for(const update of bindings)update()};
  bindings.push(()=>{
   el('inventory-create').textContent='＋ '+t('Добавить','Add','Hinzufügen','Додати','Añadir');
-  el('inventory-search').placeholder=t('Название, материал или UID','Name, material or UID','Name, Material oder UID','Назва, матеріал або UID','Nombre, material o UID');
+  el('inventory-search').placeholder=t('Название, материал, место или UID','Name, material, location or UID','Name, Material, Lagerort oder UID','Назва, матеріал, місце або UID','Nombre, material, lugar o UID');
   el('printer-save').textContent=t('Сохранить настройки','Save settings','Einstellungen speichern','Зберегти налаштування','Guardar ajustes');
   document.querySelector('.graphite-footer>span').textContent=t('Локальный учёт · SQLite','Local accounting · SQLite','Lokale Erfassung · SQLite','Локальний облік · SQLite','Contabilidad local · SQLite');
  });

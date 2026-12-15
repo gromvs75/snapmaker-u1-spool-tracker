@@ -17,6 +17,12 @@ def revision(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def storage_location(value):
+    if not isinstance(value, str) or len(value) > 100 or any(ord(c) < 32 for c in value):
+        raise ValueError('Укажите место хранения одной строкой до 100 символов.')
+    return value.strip()
+
+
 def nominal_weight(value):
     if value is None or value == '':
         return None
@@ -97,6 +103,15 @@ class Library:
             for k,v in values.items():self.db.execute('INSERT OR REPLACE INTO uid_preferences VALUES(?,?)',(k,json.dumps(v)))
         return self.settings()
 
+    def _active_replacement_spools(self):
+        busy = set()
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='uid_replacement_events'").fetchone():
+            for row in self.db.execute("""SELECT e.payload FROM uid_replacement_events e
+                                          JOIN uid_jobs j USING(job_key) WHERE j.state='active'"""):
+                change = json.loads(row[0])
+                busy.update((change.get('old_spool_id'), change.get('new_spool_id')))
+        return busy
+
     def forecast_inventory(self, *, fleet):
         """One owner-thread snapshot for all forecast consumers; no balance writes."""
         settings=self.settings()['values']
@@ -119,12 +134,20 @@ class Library:
                             else '' if row and row['usable'] else 'Назначение не подтверждено' if row else 'Катушка не назначена')))
             printers[p['id']]=dict(id=p['id'],name=settings.get('printer_names',{}).get(p['id'],p['name']),
                                     configured_name=p['name'],configured_url=p['url'],heads=heads)
+        busy = uncertain | {(row.get('spool') or {}).get('spool_id') for row in locations}
+        busy.update(r[0] for r in self.db.execute(
+            "SELECT spool_id FROM uid_job_tools JOIN uid_jobs USING(job_key) WHERE state='active'"))
+        busy.update(self._active_replacement_spools())
+        busy.update(r[0] for r in self.db.execute(
+            "SELECT spool_id FROM uid_unlock_windows JOIN uid_job_tools USING(job_key) WHERE completed=0"))
+        available = [s for sid, s in spools.items()
+                     if sid not in busy and not s['details'].get('archived') and s['remaining_mg'] > 0]
         accounted={}
         for row in self.db.execute("SELECT p.profile FROM uid_recovery_profiles p JOIN uid_motion_captures c ON c.history_key=p.history_key JOIN uid_jobs j ON j.job_key=c.key WHERE j.state='completed'"):
             profile=json.loads(row[0]);digest=profile.get('file_sha256')
             if digest:accounted[digest]=max(accounted.get(digest,0),profile.get('started_at',0))
         return dict(printers=printers,selected_printer=settings.get('selected_printer'),
-                    safety_margin_g=settings.get('safety_margin_g',5),accounted=accounted)
+                    safety_margin_g=settings.get('safety_margin_g',5),accounted=accounted, available=available)
 
     def export_preview(self, plan, *, fleet):
         from tracker_uid_forecast import forecast_entry
@@ -183,10 +206,7 @@ class Library:
         if amount is not None:
             self.accounting._unlock_guard('',spool_id,starting=True)
             active=self.db.execute("SELECT 1 FROM uid_jobs j JOIN uid_job_tools t USING(job_key) WHERE j.state='active' AND t.spool_id=?",(spool_id,)).fetchone()
-            if not active and self.db.execute("SELECT 1 FROM sqlite_master WHERE name='uid_replacement_events'").fetchone():
-                active=any(spool_id in (e.get('old_spool_id'),e.get('new_spool_id')) for e in
-                    (json.loads(r[0]) for r in self.db.execute("SELECT e.payload FROM uid_replacement_events e JOIN uid_jobs j USING(job_key) WHERE j.state='active'")))
-            if active:raise AccountingConflict('Сначала завершите или разрешите задание этой катушки.')
+            if active or spool_id in self._active_replacement_spools():raise AccountingConflict('Сначала завершите или разрешите задание этой катушки.')
             self.db.execute('UPDATE uid_spools SET remaining_mg=? WHERE spool_id=?',(amount,spool_id))
         if 'color' in changes:
             details=dict(spool['details'],color=changes['color'])
@@ -200,12 +220,7 @@ class Library:
         settings = self.settings()['values']
         targets = {}
         if url == settings.get('spoolman_url') and settings.get('spoolman_mode', 'read') != 'off':
-            active_replacements = set()
-            if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='uid_replacement_events'").fetchone():
-                for row in self.db.execute("""SELECT e.payload FROM uid_replacement_events e JOIN uid_jobs j USING(job_key)
-                                              WHERE j.state='active'"""):
-                    event = json.loads(row[0])
-                    active_replacements.update((event.get('old_spool_id'), event.get('new_spool_id')))
+            active_replacements = self._active_replacement_spools()
             for row in self.db.execute("""
                 SELECT s.spool_id, s.remaining_mg, l.remote_id,
                        (SELECT COUNT(*) FROM uid_remote_outbox o WHERE o.spool_id=s.spool_id) AS deliveries
@@ -287,8 +302,11 @@ class Library:
         # Validate everything before INSERT, then create + assign in one transaction.
         if not isinstance(name,str) or not name.strip() or len(name)>100:raise ValueError('Укажите имя катушки.')
         amount=mg(remaining_g);details=dict(details or {})
+        location = storage_location(details.pop('storage_location', ''))
         nominal = nominal_weight(details.pop('nominal_weight_g', None))
         if set(details)-{'material','color'} or any(not isinstance(v,str) or len(v)>100 for v in details.values()):raise ValueError('Неверные параметры катушки.')
+        if location:
+            details['storage_location'] = location
         if nominal is not None:
             if remote: raise ValueError('Номинал связанной катушки задаётся в Spoolman.')
             details['nominal_weight_g'] = nominal

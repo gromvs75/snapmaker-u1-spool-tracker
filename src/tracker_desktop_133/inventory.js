@@ -40,6 +40,10 @@
     (['recognized','manual_confirmed'].includes(a.state)?'':' · '+text('требует проверки','needs review','Prüfung erforderlich','потребує перевірки','requiere revisión')));
    const mark=node('small',labels.length?labels.join('; '):text('Не назначена','Unassigned','Nicht zugewiesen','Не призначена','Sin asignar'));
    mark.className='uid-inventory-assignments';row.querySelector('.inventory-name>span')?.append(mark);
+   if(s.storage_location){
+    row.querySelector('.inventory-name>span')?.append(node('small',s.storage_location,'library-location'));
+    row.dataset.search+=' '+s.storage_location;
+   }
    if(s.uid)row.querySelector('.inventory-name>span')?.append(node('small','UID '+s.uid));
    row.dataset.search+=' '+labels.join(' ')+' '+(s.uid||'');
   }

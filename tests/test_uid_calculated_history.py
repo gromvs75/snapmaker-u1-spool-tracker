@@ -4,6 +4,7 @@ import pytest
 from test_uid_motion_adapter import bench,history
 from test_uid_accounting import snapshot
 from tracker_uid_motion_lifecycle import MotionLifecycle
+from tracker_uid_history_review import HistoryReview
 
 
 def test_next_slice_uses_the_unbooked_plan_of_the_same_spool(bench):
@@ -131,6 +132,7 @@ def test_unproven_or_manual_replacements_do_not_debit(bench,fault):
         with c.db:c.db.execute("DELETE FROM uid_job_tools WHERE channel='1'")
     if fault=='multiple_transition':status['print_task_config']['extruders_replenished']=[1,1,2,1]
     if fault=='cancelled':terminal=history('cancelled')
+    HistoryReview(life.adapter.service.accounting)  # Initialize the decision ledger as in AccountingOwner.
     assert life.recovery_terminal('a',terminal,status,digest)['status']=='review'
     assert not c.db.execute('SELECT * FROM uid_debits').fetchall()
 
@@ -345,6 +347,7 @@ def test_late_attachment_two_manual_spools(bench, monkeypatch, fault):
                 status['print_stats']['state'] = 'cancelled'
             life.terminal('a',e)
     digest = 'b'*64 if fault == 'file_changed' else profile['file_sha256']
+    HistoryReview(life.adapter.service.accounting)  # Initialize the decision ledger as in AccountingOwner.
     def finish():
         return life.recovery_terminal('a',ended,status,digest)['status']
     if fault:

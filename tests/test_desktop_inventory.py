@@ -195,3 +195,69 @@ def test_delete_only_unused_and_no_active_weight_rewrite(inventory):
     assert spool(l,a)['remaining_mg']==98777
     assert l.accounting.apply(key,1,{'0':750},state='completed',source='test',basis='motion_estimate')=='duplicate'
     assert spool(l,a)['remaining_mg']==98777
+
+
+def test_scale_adjustment_is_confirmed_and_idempotent(inventory):
+    l, desktop, fleet = inventory
+    sid = l.create('White PLA', 96, fleet=fleet)['spool_id']
+    action = 'spools/weigh'
+    change = dict(id=sid, gross_g='288.999', tare_g='200')
+    request = intent(l, fleet, action, change)
+    with pytest.raises(ValueError):
+        desktop.execute(**dict(request, confirmed=False), fleet=fleet)
+    for invalid in ('', None, '0', '-1', 'NaN', '100001', '300', '203.1234', True):
+        with pytest.raises(ValueError):
+            perform(l, desktop, fleet, action, dict(change, tare_g=invalid))
+    assert spool(l, sid)['remaining_mg'] == 96000
+    result = desktop.execute(**request, fleet=fleet)
+    assert result['adjustment_mg'] == -7001
+    assert desktop.execute(**request, fleet=fleet)['status'] == 'duplicate'
+    assert l.db.execute('SELECT count(*) FROM uid_inventory_edits').fetchone()[0] == 1
+    assert spool(l, sid)['details']['tare_g'] == 200
+    stale = intent(l, fleet, action, change)
+    result = perform(l, desktop, fleet, action, dict(change, gross_g='300'))
+    assert result['adjustment_mg'] == 11001
+    with pytest.raises(ValueError, match='изменились'):
+        desktop.execute(**stale, fleet=fleet)
+    assert perform(l, desktop, fleet, action, dict(change, gross_g='200'))['remaining_mg'] == 0
+    assert not l.db.execute('SELECT * FROM uid_debits').fetchall()
+    assert not l.db.execute('SELECT * FROM uid_remote_outbox').fetchall()
+    with l.db:
+        l.db.execute('INSERT INTO uid_remote_links VALUES(?,?,?)', (sid,'http://127.0.0.1:18899',1))
+    with pytest.raises(ValueError, match='Spoolman'):
+        perform(l, desktop, fleet, action, change)
+
+
+def test_forecast_filters_all_printers_and_archives(inventory):
+    l, desktop, fleet = inventory
+    from types import SimpleNamespace
+    from tracker_uid_motion_lifecycle import MotionLifecycle
+    MotionLifecycle(SimpleNamespace(db=l.db))
+    first, second, archived, free = [l.create(name, 100, fleet=fleet)['spool_id']
+                                    for name in ('First', 'Second', 'Old', 'Free')]
+    perform(l, desktop, fleet, 'spools/archive', dict(id=archived, archived=True))
+    perform(l, desktop, fleet, 'slots', slots(first))
+    l.save_settings({'selected_printer': 'b'}, l.settings()['revision'])
+    perform(l, desktop, fleet, 'slots', slots(second))
+    l.accounting.begin('a','job','1000',['0'],'test',fleet)
+    with pytest.raises(ValueError):
+        perform(l, desktop, fleet, 'spools/weigh', dict(id=first, gross_g='310', tare_g='200'))
+    assert [s['spool_id'] for s in l.forecast_inventory(fleet=fleet)['available']] == [free]
+    with l.db:
+        l.db.execute("INSERT INTO uid_remote_outbox VALUES(?,?,?,?,?,?,?)",
+                     ('held', 0, free, 'http://127.0.0.1:18899', 1, 1000, 'uncertain'))
+    assert l.forecast_inventory(fleet=fleet)['available'] == []
+
+
+def test_location_is_optional_searchable_metadata(inventory):
+    l, desktop, fleet = inventory
+    sid = perform(l, desktop, fleet, 'spools/add', dict(
+        name='PLA', remaining_g=96, storage_location='  Бокс №2  '))['spool_id']
+    assert spool(l, sid)['details']['storage_location'] == 'Бокс №2'
+    params = dict(id=sid, calibration=dict(diameter_mm=None, density_g_cm3=None))
+    for bad in (False, 'x' * 101, 'a\nb'):
+        with pytest.raises(ValueError):
+            perform(l, desktop, fleet, 'spools/calibration', dict(params, storage_location=bad))
+    perform(l, desktop, fleet, 'spools/calibration', dict(params, storage_location=''))
+    assert 'storage_location' not in spool(l, sid)['details']
+    assert spool(l, sid)['remaining_mg'] == 96000

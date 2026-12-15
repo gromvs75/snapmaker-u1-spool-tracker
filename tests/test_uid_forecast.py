@@ -139,3 +139,30 @@ def test_reserve_and_selected_printer_survive_restart(tmp_path):
         assert value['selected_printer']=='a' and value['safety_margin_g']==10.123
         assert s.call('inspect')['debits']==[] and not s.connected
     finally:s.close()
+
+
+def test_replacements_follow_slice_and_reserve_without_changing_assignments():
+    h = heads(43000)
+    e = entry([78], colors=['#FFFFFF'], filament_types=[' PLA '])
+    def spare(sid, grams, material='pla', color='#ffffff'):
+        return dict(spool_id=sid, name=sid, remaining_mg=round(grams * 1000),
+                    details=dict(material=material, color=color))
+    stock = [spare('large', 500), spare('best', 96), spare('too little', 87.999),
+             spare('other', 89, 'PETG'), spare('black', 89, color='#000000')]
+    row = forecast_entry(e, h, 10, available_spools=stock)['rows'][0]
+    assert row['status'] == 'shortage' and row['deficit'] == 45
+    assert row['spool'] == h[0]['spool'] and row['remaining'] == 43
+    assert [(s['name'], s['after']) for s in row['replacements']] == [('best', 18), ('large', 422)]
+    stock.append(spare('exact', 88))
+    assert forecast_entry(e, h, 10, available_spools=stock)['rows'][0]['replacements'][0]['after'] == 10
+    for change in (dict(colors=[]), dict(filament_types=[]), dict(weights=[33])):
+        assert 'replacements' not in forecast_entry(dict(e, **change), h, 10, available_spools=stock)['rows'][0]
+    e = entry([30, 48], colors=['#ffffff']*2, filament_types=['PLA']*2)
+    orca = PreprintSelection('u1', e['source'], e['sha256'], {1:'3', 2:'3'})
+    row, = forecast_entry(e, h, 10, selection=orca, available_spools=stock)['rows']
+    assert row['channel'] == '3' and row['replacements'][0]['after'] == 10
+    e['colors'][1] = '#000000'
+    assert 'replacements' not in forecast_entry(e, h, 10, selection=orca, available_spools=stock)['rows'][0]
+    e['colors'][1] = '#ffffff'
+    rows = forecast_entry(e, heads(1000), 10, available_spools=stock)['rows']
+    assert [r['replacements'][0]['name'] for r in rows] == ['exact', 'too little']

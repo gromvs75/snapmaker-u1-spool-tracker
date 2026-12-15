@@ -1,6 +1,7 @@
 """Read-only pre-upload forecasts. Never supplies plans to accounting."""
 import copy
 import logging
+import re
 from collections import defaultdict
 from pathlib import Path
 import threading
@@ -9,7 +10,52 @@ from slice_identity import bed_identity
 from slice_observer import SliceObserver
 
 
-def forecast_entry(entry, heads=(), reserve=0, *, selection=None):
+def _match_key(material, color):
+    if not isinstance(material, str) or not material.strip():
+        return None
+    if not isinstance(color, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+        return None
+    return material.strip().casefold(), color.lower()
+
+
+def _suggest_replacements(rows, materials, types, reserve, available):
+    """Match the slice requirements after routing. Never alter the mapping."""
+    shortages = [r for r in rows if r['status'] == 'shortage']
+    if not shortages:
+        return
+    stock = defaultdict(list)
+    for spool in available:
+        details = spool['details']
+        key = _match_key(details.get('material'), details.get('color'))
+        if key:
+            stock[key].append(spool)
+    # Satisfy larger requests first so one physical spool isn't suggested twice.
+    chosen = set()
+    for row in sorted(shortages, key=lambda r: -r['used']):
+        needs = {_match_key(types[m['number'] - 1] if m['number'] <= len(types) else None, m['color'])
+                 for m in materials if m['channel'] == row['channel']}
+        if len(needs) != 1 or None in needs:
+            continue
+        options = []
+        for spool in stock[needs.pop()]:
+            remaining = spool['remaining_mg'] / 1000
+            after = round(remaining - row['used'], 9)
+            if after >= reserve and spool['spool_id'] not in chosen:
+                options.append(dict(spool_id=spool['spool_id'], name=spool['name'],
+                                    material=spool['details']['material'], color=spool['details']['color'],
+                                    storage_location=spool['details'].get('storage_location', ''),
+                                    remaining=remaining, after=after))
+        options.sort(key=lambda s: (s['after'], s['name'].casefold(), s['spool_id']))
+        if options:
+            chosen.add(options[0]['spool_id'])
+        row['replacements'] = options
+    for row in shortages:
+        if row.get('replacements'):
+            first, *others = row['replacements']
+            row['replacements'] = [first] + [s for s in others if s['spool_id'] not in chosen]
+
+
+def forecast_entry(entry, heads=(), reserve=0, *, selection=None, available_spools=()):
     """Estimate pre-print head usage from the slice and saved spool assignments."""
     colors = entry.get('colors', [])
     materials = [
@@ -74,6 +120,7 @@ def forecast_entry(entry, heads=(), reserve=0, *, selection=None):
         spool = spools.get(channel)
         total = used_spools[spool['spool_id']] if spool else usage
         rows.append(estimate(channel, usage, total))
+    _suggest_replacements(rows, materials, entry.get('filament_types', []), reserve, available_spools)
     mapping_needed = any(material['channel'] is None for material in materials)
     status = ('shortage' if any(row['status'] == 'shortage' for row in rows)
               else 'unknown' if mapping_needed or any(row['unknown'] for row in rows)
@@ -109,6 +156,7 @@ def enrich(snapshot, inventory, selection=None):
             visible, chosen, folder = project_entries(entries, live.source, accounted, keep=live.source)
         forecasts = [
             forecast_entry(entry, printer['heads'], inventory['safety_margin_g'],
+                           available_spools=inventory.get('available', ()),
                            selection=live if live and entry['source'] == live.source
                            and entry.get('sha256') == live.sha256 else None)
             for entry in visible

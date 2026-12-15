@@ -97,12 +97,143 @@
  const forecast=el('slice-forecast'),header=forecast.querySelector('.overview-heading'),meta=forecast.querySelector('.forecast-meta');
  const separate=node('span');separate.id='desktop-forecast-separate';header.append(separate);
  const sourceLabel=node('span','Snorca');sourceLabel.id='desktop-forecast-source-label';el('forecast-time').before(sourceLabel);
- const materialList=node('p');materialList.id='desktop-forecast-materials';meta.after(materialList);
+ const replacements=node('div');replacements.id='forecast-replacements';
+ const mass=value=>value.toLocaleString(currentLang,{maximumFractionDigits:3})+
+  (['ru','uk'].includes(currentLang)?' г':' g');
+ function symbol(path){
+  const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
+  const shape=document.createElementNS(icon.namespaceURI,'path');
+  shape.setAttribute('d',path);icon.append(shape);return icon;
+ }
+ function spoolPanel(spool,required,caption,current=false){
+  const panel=node('div',undefined,current?'forecast-current':'forecast-option');
+  const top=node('div',undefined,'fc-top');
+  top.append(node('span',caption));
+  if(spool.storage_location){
+   const location=node('span',undefined,'forecast-location');
+   location.append(symbol('M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0'),spool.storage_location);
+   top.append(location);
+  }
+  const identity=node('div',undefined,'fc-identity');
+  identity.append(window.trackerSpoolArt(spool.color),node('strong',spool.name),node('b',mass(spool.remaining)));
+  const meter=node('div',undefined,'fc-meter');
+  meter.setAttribute('aria-hidden','true');
+  const fill=node('span');
+  fill.style.width=Math.min(100,100*spool.remaining/required)+'%';
+  meter.append(fill);
+  const outcome=node('div',undefined,'fc-outcome');
+  if(current){
+   outcome.append(symbol('M12 8v5m0 3v.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0'),
+    t('Не хватает','Short by','Es fehlen','Не вистачає','Faltan'),node('strong',mass(spool.deficit)));
+  }else{
+   outcome.append(symbol('M8 12l3 3 5-6M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0'),
+    t('После печати','After printing','Nach dem Druck','Після друку','Tras imprimir'),node('strong','≈ '+mass(spool.after)));
+  }
+  panel.append(top,identity,meter,outcome);
+  return panel;
+ }
+ function showReplacements(entry,state){
+  const rows=(entry?.rows||[]).filter(row=>row.replacements);
+  const scope=JSON.stringify([state.printer_id,entry?.source,entry?.sha256]);
+  const expanded=scope===replacements.dataset.scope?
+   [...replacements.querySelectorAll('details[open]')].map(d=>d.dataset.tool):[];
+  replacements.dataset.scope=scope;
+  replacements.replaceChildren();
+
+  for(const row of rows){
+   const card=node('section',undefined,'fc-comparison');
+   const [first,...rest]=row.replacements;
+   const required=row.used+state.safety_margin_g;
+   const need=node('div',undefined,'fc-need');
+   const material=entry.materials.find(m=>'T'+m.channel===row.tool);
+   const dot=node('span',undefined,'forecast-material-color');
+   dot.style.backgroundColor=material.color;dot.title=material.color;
+   dot.setAttribute('role','img');dot.setAttribute('aria-label',material.color);
+   const target=node('span',undefined,'fc-target');
+   target.append(node('b',row.tool),dot,entry.filament_types[material.number-1].trim());
+   const total=node('strong',t('Нужно','Needed','Benötigt','Потрібно','Necesario')+' '+mass(required));
+   need.append(target,total);
+   if(state.safety_margin_g>0){
+    const print=t('на печать','for printing','Druck','на друк','para imprimir');
+    const reserve=t('резерв','reserve','Reserve','запас','reserva');
+    need.append(node('span',mass(row.used)+' '+print+' + '+mass(state.safety_margin_g)+' '+reserve,'fc-breakdown'));
+   }
+   const pair=node('div',undefined,'fc-pair');
+   const current=state.current_print?.active?window.trackerForecastText('current_after'):
+    row.provisional?t('Назначено в Tracker','Assigned in Tracker','In Tracker zugewiesen','Призначено в Tracker','Asignada en Tracker'):
+    t('На головке','On toolhead','Am Druckkopf','На головці','En el cabezal');
+   pair.append(spoolPanel(row,required,current,true));
+   const title=t('Замена из библиотеки','Library replacement','Ersatz aus der Bibliothek','Заміна з бібліотеки','Repuesto de la biblioteca');
+   if(first){
+    const arrow=node('span',undefined,'fc-arrow');
+    arrow.append(symbol('M4 12h16m-7-7 7 7-7 7'));
+    pair.append(arrow,spoolPanel(first,required,title));
+   }else{
+    pair.append(node('div',t('Нет свободной катушки с нужным остатком','No matching spool has enough filament','Keine passende freie Spule mit genug Filament','Немає вільної котушки з потрібним залишком','No hay bobinas compatibles con suficiente filamento'),'fc-empty'));
+   }
+   card.append(need,pair);
+   if(rest.length){
+    const more=node('details');
+    more.dataset.tool=row.tool;more.open=expanded.includes(row.tool);
+    more.append(node('summary',t('Другие варианты','More options','Weitere Optionen','Інші варіанти','Más opciones')+' ('+rest.length+')'));
+    const alternatives=node('div',undefined,'fc-alternatives');
+    for(const spool of rest)alternatives.append(spoolPanel(spool,required,spool.material));
+    more.append(alternatives);card.append(more);
+   }
+   replacements.append(card);
+  }
+  return rows.length>0;
+ }
+ const materialList=node('p');materialList.id='desktop-forecast-materials';meta.after(materialList,replacements);
  const accessHint=node('div');accessHint.id='desktop-orca-access';materialList.after(accessHint);
  const footer=node('div');footer.id='desktop-forecast-footer';const oldFoot=el('forecast-reserve').parentElement;footer.append(el('forecast-reserve'),el('forecast-no-debit'));oldFoot.replaceWith(footer);
  const details=node('details');details.id='desktop-forecast-details';const summary=node('summary');details.append(summary);footer.after(details);
- const exact=node('p');exact.id='desktop-forecast-exact-time';details.append(exact,el('desktop-forecast-source'),el('desktop-forecast-provisional'),forecast.querySelector('.forecast-mapping'),el('forecast-hide'));
+ const calc=node('div',undefined,'fc-calc');
+ const materialDetails=node('div',undefined,'fc-material-details');
+ const reserveLine=node('div',undefined,'fc-calc-reserve');
+ const reserveLabel=node('span');
+ const reserveValue=node('strong');
+ reserveLine.append(reserveLabel,reserveValue);
+ const facts=node('dl',undefined,'fc-calc-facts');
+ function fact(value){
+  const label=node('dt'),content=node('dd');
+  content.append(value);facts.append(label,content);
+  return label;
+ }
+ const mapping=forecast.querySelector('.forecast-mapping');
+ const mappingLabel=fact(mapping);
+ const sourceLabelText=fact(el('desktop-forecast-source'));
+ const exact=node('time');exact.id='desktop-forecast-exact-time';
+ const timeLabel=fact(exact);
+ const actions=node('div',undefined,'fc-calc-actions');
+ const note=node('span',undefined,'fc-calc-note');
+ note.append(symbol('M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6zM9 12l2 2 4-5'));
+ actions.append(note,el('forecast-hide'));
+ calc.append(materialDetails,reserveLine,facts,el('desktop-forecast-provisional'),actions);
+ details.append(calc);
+ function updateCalculation(entry,state,comparing){
+  calc.classList.toggle('is-empty',!entry);
+  facts.hidden=!entry;
+  mappingLabel.hidden=!entry?.rows.length;
+  mappingLabel.nextElementSibling.hidden=mappingLabel.hidden;
+  mappingLabel.textContent=t('Назначения','Assignments','Zuordnung','Призначення','Asignaciones');
+  sourceLabelText.textContent=t('Источник','Source','Quelle','Джерело','Origen');
+  timeLabel.textContent=t('Время нарезки','Sliced at','Slicing-Zeit','Час нарізки','Hora de laminado');
+  reserveLine.hidden=note.hidden=!comparing;
+  footer.hidden=!entry||comparing;
+  const noDebit=el('forecast-no-debit');
+  if(comparing){
+   reserveLabel.textContent=t('Резерв на катушку','Reserve per spool','Reserve je Spule','Запас на котушку','Reserva por bobina');
+   reserveValue.textContent=mass(state.safety_margin_g);
+   if(noDebit.parentNode!==note)note.append(noDebit);
+  }else if(noDebit.parentNode!==footer)footer.append(noDebit);
+ }
+ const checkHeads=node('button');checkHeads.id='forecast-check-heads';checkHeads.type='button';checkHeads.hidden=true;
+ checkHeads.onclick=()=>{el('nav-spools').click();document.querySelector('[data-inventory-tab=slots]').click()};
+ details.after(checkHeads);
  window.desktopForecastGrouped=(entry,state)=>{
+  checkHeads.textContent=t('Проверить назначения','Check assignments','Zuordnungen prüfen','Перевірити призначення','Revisar asignaciones')+' →';
   window.desktopForecastHeads?.(state.printer_id, entry?.rows||[],state.current_print||{});
   el('forecast-heading').textContent=t('Прогноз нарезки','Slice forecast','Slicing-Prognose','Прогноз нарізки','Previsión del laminado');
   separate.textContent=window.trackerForecastText(state.current_print?.active?'next':'idle');
@@ -111,19 +242,32 @@
   if(!accessHint.hidden){
    for(const line of window.trackerForecastText('orca_access'))accessHint.append(node('div',line));
   }
-  separate.hidden=!entry;sourceLabel.hidden=!entry;footer.hidden=!entry;details.hidden=false;exact.hidden=!entry;
-  forecast.querySelector('.forecast-mapping').hidden=true;
+  separate.hidden=!entry;sourceLabel.hidden=!entry;details.hidden=false;
+  mapping.hidden=true;
   el('forecast-reserve').hidden=!entry?.rows?.length;
-  materialList.replaceChildren();
+  materialList.replaceChildren();materialDetails.replaceChildren();
+  const comparing=showReplacements(entry,state);
+  forecast.classList.toggle('has-comparison',comparing);
+  updateCalculation(entry,state,comparing);
+  if(comparing){
+   if(meta.parentNode!==header)header.append(meta);
+   separate.hidden=!state.current_print?.active;
+   sourceLabel.hidden=true;
+   summary.textContent=t('Подробности расчёта','Calculation details','Berechnungsdetails','Подробиці розрахунку','Detalles del cálculo');
+  }else{
+   if(meta.parentNode===header)materialList.before(meta);
+  }
+  checkHeads.hidden=!entry?.rows.some(row=>row.replacements?.length);
   el('forecast-no-debit').textContent=t('Прогноз не списывает расход','Forecast does not deduct usage','Prognose bucht keinen Verbrauch','Прогноз не списує витрати','La previsión no descuenta consumo');
-  summary.textContent=entry?t('Источник и подробности расчёта','Source and calculation details','Quelle und Berechnungsdetails','Джерело та подробиці розрахунку','Origen y detalles del cálculo'):t('Дополнительно','More','Weitere Optionen','Додатково','Más opciones');
+  if(!comparing)summary.textContent=entry?t('Источник и подробности расчёта','Source and calculation details','Quelle und Berechnungsdetails','Джерело та подробиці розрахунку','Origen y detalles del cálculo'):t('Дополнительно','More','Weitere Optionen','Додатково','Más opciones');
   const status=el('forecast-status');
   status.style.color='';
   if(!entry){
    status.textContent=t('Ожидаем нарезку Snorca','Waiting for a Snorca slice','Warte auf Snorca-Slicing','Очікуємо нарізку Snorca','Esperando el laminado de Snorca');
    return;
   }
-  exact.textContent=new Date(entry.observed_at*1000).toLocaleString(currentLang);
+  const slicedAt=new Date(entry.observed_at*1000);
+  exact.textContent=slicedAt.toLocaleString(currentLang);
   el('forecast-time').textContent=new Date(entry.observed_at*1000).toLocaleString(currentLang,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const materials=entry.materials||[];
   const enough=t('По прогнозу хватает с резервом','Estimated to be sufficient with reserve','Voraussichtlich ausreichend mit Reserve','За прогнозом вистачить із запасом','Suficiente según la previsión con reserva');
@@ -136,14 +280,16 @@
    entry.requires_mapping?verify:entry.unknown?(entry.rows.some(r=>r.reason==='active_usage_unknown')?window.trackerForecastText('unknown'):balance):enough;
   if(entry.rows.length){
    status.style.color=entry.shortage?'#ff8f8f':entry.unknown?'':'#82dfb0';
-   forecast.querySelector('.forecast-mapping').hidden=false;
-   forecast.querySelector('.forecast-mapping').textContent=entry.mapping_source==='orca'
+   mapping.hidden=false;
+   mapping.textContent=entry.mapping_source==='orca'
     ?t('По назначениям Orca','From Orca head assignments','Nach Orca-Kopfzuordnungen','За призначеннями Orca','Según las asignaciones de Orca')
     :t('По нарезке · исходные головки','From slice · original heads','Nach Slicing · ursprüngliche Köpfe','За нарізкою · початкові головки','Según laminado · cabezales originales');
   }
   const label=t('Материал','Material','Material','Матеріал','Material');
   const rowsByHead=new Map(entry.rows.map(row=>[row.tool,row]));
   for(const material of materials){
+   const nextRow=rowsByHead.get('T'+material.channel);
+   const inDetails=comparing&&(nextRow?.replacements||nextRow?.enough);
    const item=node('span');
    if(material.color){
     const swatch=node('span',undefined,'forecast-material-color');
@@ -152,21 +298,30 @@
     swatch.setAttribute('aria-label',material.color);
     item.append(swatch);
    }
-   item.append(`${label} ${material.number} · ${material.grams.toLocaleString(currentLang,{maximumFractionDigits:3})} ${gramUnit()}`);
+   if(inDetails){
+    const target=node('span',label+' '+material.number);
+    const head=node('b',nextRow.tool);
+    item.append(target,symbol('M4 12h16m-7-7 7 7-7 7'),head,node('strong',mass(material.grams)));
+    materialDetails.append(item);
+   }else item.append(`${label} ${material.number} · ${material.grams.toLocaleString(currentLang,{maximumFractionDigits:3})} ${gramUnit()}`);
+   const extra=inDetails?node('small'):item;
    if(material.channel!=null){
     const tool='T'+material.channel;
-    item.append(' → '+tool);
+    if(!inDetails)item.append(' → '+tool);
     const row=rowsByHead.get(tool);
     if(row?.active_print_g>0&&row.remaining!=null){
      const afterCurrent=t('после текущей ≈','after the current print ≈','nach aktuellem Druck ≈','після поточного друку ≈','tras la impresión actual ≈');
-     item.append(' · '+afterCurrent+' '+row.remaining.toLocaleString(currentLang,{maximumFractionDigits:2})+' '+gramUnit());
+     extra.append((inDetails?'':' · ')+afterCurrent+' '+row.remaining.toLocaleString(currentLang,{maximumFractionDigits:2})+' '+gramUnit());
     }
    }
-   const nextRow=rowsByHead.get('T'+material.channel);
-   if(nextRow){
+   if(nextRow&&!nextRow.replacements){
     const f=window.trackerForecastText;
-    item.append(' · '+(nextRow.unknown?f(nextRow.reason==='active_usage_unknown'?'unknown':'balance'):f(state.current_print?.active?'next_after':'idle_after')+' '+nextRow.after.toLocaleString(currentLang,{maximumFractionDigits:2})+' '+gramUnit()));
-    if(nextRow.provisional)item.append(' · '+f('saved'));
+    if(nextRow.deficit>0){
+     const short=t('не хватает с резервом','short with reserve','fehlen mit Reserve','не вистачає із запасом','faltan con reserva');
+     const grams=value=>value.toLocaleString(currentLang,{maximumFractionDigits:3})+' '+gramUnit();
+     item.append(' · '+nextRow.name+' · '+grams(nextRow.remaining)+' · '+short+' '+grams(nextRow.deficit));
+    }else extra.append((inDetails&&!extra.textContent?'':' · ')+(nextRow.unknown?f(nextRow.reason==='active_usage_unknown'?'unknown':'balance'):f(state.current_print?.active?'next_after':'idle_after')+' '+nextRow.after.toLocaleString(currentLang,{maximumFractionDigits:2})+' '+gramUnit()));
+    if(nextRow.provisional)extra.append(' · '+f('saved'));
    }
    if(material.choices?.length){
     const choices=material.choices.map(choice=>{
@@ -177,7 +332,9 @@
     });
     item.append(' ('+choices.join(' / ')+')');
    }
-   materialList.append(item);
+   // Keep unknown balances visible alongside recommendations for other heads.
+   if(!inDetails)materialList.append(item);
+   else if(extra.textContent)item.append(extra);
   }
  };
 })();

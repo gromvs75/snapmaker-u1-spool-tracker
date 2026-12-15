@@ -35,6 +35,14 @@ def snapshot(library, history_review, fleet):
         if s['remote']:value['spoolman']=dict(url=s['remote']['url'],id=s['remote']['remote_id'])
         value['pending_deliveries']=db.execute("SELECT COUNT(*) FROM uid_remote_outbox WHERE spool_id=? AND state NOT IN ('sent','resolved')",(s['spool_id'],)).fetchone()[0]
         spools[s['spool_id']]=value
+    # Corrections belong to the shared library, independent of printer job totals.
+    adjustments = []
+    for row in db.execute("""SELECT created_at, result FROM uid_inventory_edits
+                             WHERE result LIKE '%"adjustment_mg"%'
+                             ORDER BY created_at DESC, rowid DESC"""):
+        edit = json.loads(row['result'])
+        if edit.get('kind') == 'weigh':
+            adjustments.append(dict(edit, created_at=row['created_at']))
     plans={};runs={};details={}
     for row in db.execute('''SELECT * FROM uid_jobs WHERE printer_id=?
         AND job_key NOT IN (SELECT capture_key FROM uid_history_capture_links)
@@ -93,7 +101,7 @@ def snapshot(library, history_review, fleet):
                 time=datetime.fromtimestamp(p['created_at'],timezone.utc).isoformat(),
                 reason='Material-to-head mapping is available at print start.')
     return dict(language=settings.get('language','ru'),safety_margin_g=settings.get('safety_margin_g',5),
-                slots=slots,slot_status=slot_status,spools=spools,plans=plans,runs=runs,last_preflight=last_preflight,last_guard=None,
+                slots=slots,slot_status=slot_status,spools=spools,adjustments=adjustments,plans=plans,runs=runs,last_preflight=last_preflight,last_guard=None,
                 printer=dict(host=address.hostname if address else '',port=address.port or (443 if address.scheme=='https' else 80) if address else 7125,
                              enabled=connected,guard_mode=settings.get('guard_modes',{}).get(pid,'warn')),monitor=monitor,printers=printers,selected_printer=pid,
                 settings_revision=catalog['settings']['revision'],inventory_revision=inventory['revision'],saved_history=details,
@@ -139,7 +147,8 @@ def forecast_view(forecast,printer_id):
         if e['state']!='ready':continue
         rows=[dict(tool='T'+r['channel'],spool_id=(r['spool'] or {}).get('spool_id'),
                    name=(r['spool'] or {}).get('name',''),used=r['used'],remaining=r['remaining'],
-                   deficit=r['deficit'],
+                   color=((r['spool'] or {}).get('details') or {}).get('color'),
+                   deficit=r['deficit'], replacements=r.get('replacements'),
                    after=r['after'],enough=r['enough'],unknown=r['unknown'],
                    active_print_g=r.get('active_print_g',0),provisional=r.get('provisional',False),
                    reason=r.get('reason',''),mapping_source=e.get('mapping_source')) for r in e['rows']]

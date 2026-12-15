@@ -155,21 +155,17 @@ def test_dashboard_live_http_states_cards_languages_and_layout(tmp_path):
                 sources.locator('[data-source=rfid] summary').click()
                 page.screenshot(path=str(out/'printing.png'),full_page=True)
                 about=page.locator('.graphite-about')
-                support=about.locator('.graphite-about-support')
-                support_button=support.locator('.graphite-support-button')
                 footer=page.locator('.graphite-footer')
-                footer_credit=footer.locator('.graphite-footer-credit')
-                footer_button=footer_credit.locator('.graphite-support-button')
-                expect(support_button).to_have_attribute('href','https://ko-fi.com/replixcast')
-                expect(support_button).to_have_attribute('target','_blank')
+                footer_button=footer.locator('.graphite-support-button')
+                expect(footer_button).to_have_count(1)
                 expect(footer_button).to_have_attribute('href','https://ko-fi.com/replixcast')
                 expect(footer_button).to_have_attribute('target','_blank')
-                for lang, support_label, support_caption in (
-                    ('en','Support on Ko-fi','One-time donations and monthly support'),
-                    ('de','Auf Ko-fi unterstützen','Einmalige Spenden und monatliche Unterstützung'),
-                    ('uk','Підтримати на Ko-fi','Разові донати та щомісячна підтримка'),
-                    ('es','Apoyar en Ko-fi','Donaciones puntuales y apoyo mensual'),
-                    ('ru','Поддержать на Ko-fi','Разовые донаты и ежемесячная поддержка'),
+                for lang, support_label in (
+                    ('en','Support on Ko-fi'),
+                    ('de','Auf Ko-fi unterstützen'),
+                    ('uk','Підтримати на Ko-fi'),
+                    ('es','Apoyar en Ko-fi'),
+                    ('ru','Поддержать на Ko-fi'),
                 ):
                     page.locator('#lang-picker').select_option(lang)
                     page.wait_for_function('(lang)=>currentLang===lang',arg=lang)
@@ -177,16 +173,20 @@ def test_dashboard_live_http_states_cards_languages_and_layout(tmp_path):
                     expect(footer_button).to_be_visible()
                     expect(footer_button).to_have_accessible_name(support_label)
                     about.locator('summary').click()
-                    expect(support_button).to_be_visible()
-                    expect(support_button).to_have_accessible_name(support_label)
-                    expect(support.locator('small')).to_have_text(support_caption)
-                    for credit in (footer_credit.locator('.graphite-developer'),about.locator('.graphite-developer')):
-                        assert '↗' not in credit.text_content()
+                    expect(about).not_to_contain_text('Ko-fi')
+                    expect(footer.locator('.graphite-developer')).to_have_count(1)
+                    credit=about.locator('.graphite-developer')
+                    expect(credit).to_be_visible()
+                    assert '↗' not in credit.text_content()
                     about.locator('summary').click()
                     for width in (1280,960,700,390):
                         page.set_viewport_size(dict(width=width,height=1050))
                         assert page.locator('#view-overview').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
                         assert footer.evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
+                        button_box=footer_button.bounding_box()
+                        about_box=about.locator('summary').bounding_box()
+                        assert 0 < about_box['x']-button_box['x']-button_box['width'] <= 20
+                        assert button_box['y'] <= about_box['y'] < button_box['y']+button_box['height']
                         for i in range(4):assert heads.nth(i).evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
                 page.screenshot(path=str(out/'narrow.png'),full_page=True);page.set_viewport_size(dict(width=1280,height=1050))
                 remote['state']='paused'

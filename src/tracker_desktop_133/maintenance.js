@@ -33,6 +33,8 @@
   event.preventDefault();event.stopImmediatePropagation();act(async()=>{
    const value=id=>$(id).value.trim()===''?null:$(id).value;
    const data={id:$('cal-spool').value,calibration:{diameter_mm:value('cal-diameter'),density_g_cm3:value('cal-density')}};
+   if($('cal-location'))data.storage_location=$('cal-location').value.trim();
+   if($('cal-tare'))data.tare_g=value('cal-tare');
    if(!$('cal-nominal').disabled)data.nominal_weight_g=value('cal-nominal');
    await api('/api/spools/calibration',data);
    await loadData();window.inventoryParametersSaved?.();
@@ -48,17 +50,54 @@
    if(request!==statsRequest||data.printer_id!==desktopFormData?.selected_printer)return;
    const moreOpen=!!statsBody.querySelector('.gd-stat-more[open]');statsBody.replaceChildren();
    const printer=desktopFormData.printers.find(p=>p.id===data.printer_id);
-   statsBody.append(node('h3',printer?.name||data.printer_id),node('p',t('Уже списано локально: ','Already deducted locally: ','Lokal abgebucht: ','Вже списано локально: ','Ya descontado localmente: ')+displayGrams(data.total_mg/1000)+' '+gramUnit()));
-   statsBody.append(node('p',t('Включает частичный учёт и отменённые задания. Очередь Spoolman не прибавляется повторно.','Includes partial and cancelled jobs. Spoolman delivery is not counted again.','Enthält Teilverbrauch und abgebrochene Aufträge. Spoolman wird nicht erneut gezählt.','Включає частковий облік і скасовані завдання. Черга Spoolman не додається повторно.','Incluye trabajos parciales y cancelados. Spoolman no se cuenta de nuevo.')));
+   const grams=mg=>displayGrams(mg/1000)+' '+gramUnit();
+   const summary=node('section',undefined,'gd-stat-card gd-stat-summary');
+   const metrics=node('dl',undefined,'gd-stat-metrics');
+   function metric(label,value){
+    const group=node('div');
+    group.append(node('dt',label),node('dd',value));
+    metrics.append(group);
+   }
+   metric(t('Списано локально','Deducted locally','Lokal abgebucht','Списано локально','Descontado localmente')+' · '+(printer?.name||data.printer_id),grams(data.total_mg));
+   const note=node('p',t('Включает частичный учёт и отменённые задания. Очередь Spoolman не прибавляется повторно.','Includes partial and cancelled jobs. Spoolman delivery is not counted again.','Enthält Teilverbrauch und abgebrochene Aufträge. Spoolman wird nicht erneut gezählt.','Включає частковий облік і скасовані завдання. Черга Spoolman не додається повторно.','Incluye trabajos parciales y cancelados. Spoolman no se cuenta de nuevo.'));
    const status={active:t('Печатается','Printing','Druck läuft','Друкується','Imprimiendo'),review:t('Требует проверки','Needs review','Prüfung erforderlich','Потребує перевірки','Requiere revisión'),completed:t('Учтено','Accounted','Erfasst','Враховано','Contabilizado'),cancelled:t('Отменено','Cancelled','Abgebrochen','Скасовано','Cancelado'),resolved:t('Закрыто','Closed','Geschlossen','Закрито','Cerrado')};
-   statsBody.append(node('p',Object.entries(data.counts).map(([k,v])=>(status[k]||k)+': '+v).join(' · ')));
-   const primary=node('div',undefined,'gd-stat-grid'),more=node('details',undefined,'gd-stat-more'),secondary=node('div',undefined,'gd-stat-grid');more.open=moreOpen;more.append(node('summary',t('Основание учёта и месяцы','Accounting basis and months','Buchungsgrundlage und Monate','Підстава обліку та місяці','Base del cómputo y meses')),secondary);statsBody.append(primary,more);let tableCount=0;
-   function table(title,rows){const section=node('section');section.append(node('h3',title));const table=node('table');for(const [name,amount] of rows){const row=node('tr');row.append(node('td',name),node('td',displayGrams(amount/1000)+' '+gramUnit()));table.append(row)}section.append(table);(tableCount++<2?primary:secondary).append(section)}
-   table(t('По катушкам','By spool','Nach Spule','За котушками','Por bobina'),Object.entries(data.by_spool).map(([sid,n])=>[data.spool_names[sid]||sid,n]));
-   table(t('По головкам','By toolhead','Nach Druckkopf','За голівками','Por cabezal'),[...data.head_mg.map((n,i)=>['T'+i,n]),[t('Без доказанной головки','Head not established','Druckkopf nicht belegt','Голівку не підтверджено','Cabezal sin confirmar'),data.unattributed_mg]]);
+   for(const [key,count] of Object.entries(data.counts))metric(status[key]||key,count);
+   summary.append(metrics,note);
+   const primary=node('div',undefined,'gd-stat-grid');
+   const more=node('details',undefined,'gd-stat-more');
+   const secondary=node('div',undefined,'gd-stat-grid');
+   more.open=moreOpen;
+   more.append(node('summary',t('Основание учёта и месяцы','Accounting basis and months','Buchungsgrundlage und Monate','Підстава обліку та місяці','Base del cómputo y meses')),secondary);
+   statsBody.append(summary,primary,more);
+   function breakdown(title,rows){
+    const card=node('section',undefined,'gd-stat-card');
+    card.append(node('h3',title));
+    if(!rows.length){
+     card.append(node('small',t('Нет списаний','No deductions','Keine Abbuchungen','Немає списань','Sin descuentos')));
+     return card;
+    }
+    const table=node('table');
+    table.setAttribute('aria-label',title);
+    for(const [name,amount] of rows){
+     const row=node('tr'),bar=node('td'),track=node('div',undefined,'gd-stat-track');
+     bar.setAttribute('aria-hidden','true');
+     const fill=node('div');
+     fill.style.width=(data.total_mg>0?Math.min(100,Math.max(0,100*amount/data.total_mg)):0)+'%';
+     track.append(fill);bar.append(track);
+     const label=node('td');label.append(name);
+     row.append(label,bar,node('td',grams(amount)));
+     table.append(row);
+    }
+    card.append(table);
+    return card;
+   }
+   primary.append(breakdown(t('По катушкам','By spool','Nach Spule','За котушками','Por bobina'),Object.entries(data.by_spool).map(([sid,n])=>[
+    window.desktopHistorySpoolName(sid,desktopFormData,data.spool_names[sid]),n
+   ])));
+   primary.append(breakdown(t('По головкам','By toolhead','Nach Druckkopf','За голівками','Por cabezal'),[...data.head_mg.map((n,i)=>['T'+i,n]),[t('Головка не определена','Head not established','Druckkopf nicht belegt','Голівку не підтверджено','Cabezal sin confirmar'),data.unattributed_mg]]));
    const methods={legacy_import:t('Перенесено из 1.x','Imported from 1.x','Aus 1.x übernommen','Перенесено з 1.x','Importado de 1.x'),motion_estimate:t('Оценка по движению','Motion estimate','Bewegungsschätzung','Оцінка за рухом','Estimación por movimiento'),executed_gcode:t('Выполненный G-code','Executed G-code','Ausgeführter G-Code','Виконаний G-code','G-code ejecutado'),completed_gcode:t('Завершённый план','Completed plan','Abgeschlossener Plan','Завершений план','Plan completado'),calculated_history:t('Расчёт по истории','History estimate','Historienberechnung','Розрахунок за історією','Estimación por historial'),manual_reconciliation:t('Ручное подтверждение','Manual confirmation','Manuelle Bestätigung','Ручне підтвердження','Confirmación manual')};
-   table(t('Основание учёта','Accounting basis','Buchungsgrundlage','Підстава обліку','Base del cómputo'),Object.entries(data.by_basis).map(([basis,n])=>[methods[basis]||t('Неизвестно','Unknown','Unbekannt','Невідомо','Desconocido'),n]));
-   table(t('По месяцам (UTC)','By month (UTC)','Nach Monat (UTC)','За місяцями (UTC)','Por mes (UTC)'),Object.entries(data.by_month).sort());
+   secondary.append(breakdown(t('Основание учёта','Accounting basis','Buchungsgrundlage','Підстава обліку','Base del cómputo'),Object.entries(data.by_basis).map(([basis,n])=>[methods[basis]||t('Неизвестно','Unknown','Unbekannt','Невідомо','Desconocido'),n])));
+   secondary.append(breakdown(t('По месяцам (UTC)','By month (UTC)','Nach Monat (UTC)','За місяцями (UTC)','Por mes (UTC)'),Object.entries(data.by_month).sort()));
    if(data.legacy_records)statsBody.append(node('p',t('Старые записи без журнала дебетов не включены: ','Legacy records without a debit ledger excluded: ','Altdaten ohne Buchungsjournal ausgeschlossen: ','Старі записи без журналу списань не включено: ','Registros antiguos sin libro de cargos excluidos: ')+data.legacy_records));
   }catch(e){if(request===statsRequest)statsBody.textContent=String(e.message||e)}
  }

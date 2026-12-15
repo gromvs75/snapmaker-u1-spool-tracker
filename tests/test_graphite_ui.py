@@ -105,7 +105,8 @@ def test_graphite_full_shell_colors_order_languages_and_responsive_forms(tmp_pat
             page.locator('#inventory-create').click();page.locator('#inventory-add-dialog[open]').wait_for();page.screenshot(path=str(out/'add-spool.png'),full_page=True)
             page.locator('#inventory-add-dialog .dialog-close').click()
             page.locator('.inventory-param-button').first.click();page.screenshot(path=str(out/'parameters.png'),full_page=True)
-            assert page.locator('#inventory-param-dialog .gs-field').count()==2
+            for field in ('diameter','density','location','tare'):
+                assert page.locator('#inventory-param-dialog #cal-'+field).is_visible()
             assert page.locator('#inventory-param-dialog .gs-footer #cal-save').is_visible()
             page.locator('#inventory-param-dialog .gs-edit-color').click()
             assert page.locator('dialog[open]').count()==1
@@ -160,7 +161,8 @@ def test_graphite_full_shell_colors_order_languages_and_responsive_forms(tmp_pat
                 page.wait_for_function('(l)=>currentLang===l',arg=language)
                 page.locator('#nav-spools').click();page.locator('#inventory-create').click()
                 page.locator('#inventory-add-dialog[open]').wait_for()
-                assert page.locator('#inventory-add-dialog .gd-field').count()==3
+                for field in ('name','mat','weight','nominal','location'):
+                    assert page.locator('#inventory-add-dialog #new-'+field).is_visible()
                 assert page.locator('#new-color-grid .color-grid').evaluate('(e)=>new Set([...e.children].map(c=>c.getBoundingClientRect().x)).size')>=6
                 assert page.locator('#new-color-grid .color-clear').evaluate('(e)=>e.scrollWidth<=e.clientWidth && e.getBoundingClientRect().width>55')
                 audit_dialog(page,'add-'+language);page.keyboard.press('Escape')

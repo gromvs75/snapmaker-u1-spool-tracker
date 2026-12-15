@@ -190,7 +190,7 @@ def test_accessory_policy_is_set_after_cocoa_import_and_before_gui(tmp_path,monk
     calls=[]
     window=SimpleNamespace(events=SimpleNamespace(shown=Event(),closing=Event()))
     webview=SimpleNamespace(create_window=lambda *a,**k:window,start=lambda **k:calls.append('gui'))
-    tray=SimpleNamespace(run_detached=lambda:calls.append('tray'),stop=lambda:calls.append('stop'))
+    tray=SimpleNamespace(_create_menu_item=lambda item,callbacks:None,run_detached=lambda:calls.append('tray'),stop=lambda:calls.append('stop'))
     monkeypatch.setitem(sys.modules,'pystray',SimpleNamespace(Icon=lambda *a,**k:tray,Menu=lambda *a:a,MenuItem=lambda *a,**k:None))
     monkeypatch.setitem(sys.modules,'webview.platforms',SimpleNamespace(cocoa=object()))
     monkeypatch.setitem(sys.modules,'AppKit',SimpleNamespace(NSApplicationActivationPolicyAccessory=1,

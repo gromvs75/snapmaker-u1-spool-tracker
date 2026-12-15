@@ -59,7 +59,15 @@
  const material=field(el('new-mat'),'Материал','Material','Material','Матеріал','Material');
  const mass=field(el('new-weight'),'Остаток, г','Remaining, g','Restmenge, g','Залишок, г','Restante, g');
  const nominal=field(el('new-nominal'),'Номинальная масса филамента, г','Nominal filament weight, g','Nenngewicht des Filaments, g','Номінальна маса філаменту, г','Peso nominal del filamento, g');
- const color=el('new-color-picker'),head=el('create-head-row');form.replaceChildren(name,material,two(mass,nominal),color,head,oldTitle);submit.setAttribute('form',form.id);
+ const location=node('input');location.id='new-location';location.maxLength=100;
+ const place=field(location,'Место хранения (необязательно)','Storage location (optional)','Lagerort (optional)','Місце зберігання (необов’язково)','Lugar de almacenamiento (opcional)');
+ const createOptions=window.inventoryCreateOptions;
+ window.inventoryCreateOptions=async()=>{
+  const options=await createOptions();
+  if(options&&location.value.trim())options.storage_location=location.value.trim();
+  return options;
+ };
+ const color=el('new-color-picker'),head=el('create-head-row');form.replaceChildren(name,material,two(mass,nominal),place,color,head,oldTitle);submit.setAttribute('form',form.id);
  const addCancel=label(cancel(add),'Отмена','Cancel','Abbrechen','Скасувати','Cancelar');submit.classList.add('gd-primary');
  frame(add,title,[form],[addCancel,submit],label(node('p'),'Добавьте в библиотеку или назначьте на головку.','Add to the library or assign to a toolhead.','Zur Bibliothek hinzufügen oder einem Druckkopf zuweisen.','Додайте до бібліотеки або призначте голівці.','Añada a la biblioteca o asigne a un cabezal.'),close);
  // Comparison keeps source filters, fresh-catalog checks and local-only rename.

@@ -135,7 +135,7 @@ def serve(owner, fleet, port=0, *, status_reader=None, sender=None, app_info=Non
                     if action in ('spoolman/attach','spoolman/detach'):
                         return self.reply(200,owner.call('desktop_spoolman_change',action=action.split('/')[1],
                             expected_revision=data.pop('_inventory_revision',None),request_id=data.pop('_request_id',None),confirmed=data.pop('_confirmed',False),data=data))
-                    if action in ('spools/add','spools/update','spools/color','spools/delete','spools/calibration','spools/archive','slots'):
+                    if action in ('spools/add','spools/weigh','spools/update','spools/color','spools/delete','spools/calibration','spools/archive','slots'):
                         return self.reply(200,owner.call('desktop_inventory',action=action,
                             expected_revision=data.pop('_inventory_revision',None),
                             request_id=data.pop('_request_id',None),confirmed=data.pop('_confirmed',False),data=data))

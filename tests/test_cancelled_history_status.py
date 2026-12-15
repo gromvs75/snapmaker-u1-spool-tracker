@@ -18,15 +18,15 @@ def cancelled(bench, length=100):
     e = evidence(store, length=length)
     e['terminal_state'] = 'cancelled'
     lifecycle.terminal('a', e)
-    result=lifecycle.history('a', [dict(history('cancelled'), filament_used=length)])[0]
+    terminal = dict(history('cancelled'), filament_used=length)
     if length:
-        assert result['status']=='applied'
+        assert lifecycle.history('a', [terminal])[0]['status']=='applied'
     else:
-        # The recorder conservatively leaves an empty motion stream for review.
-        # Exercise an explicitly finalized zero event at the accounting boundary.
+        # Provide explicit executed evidence before history can close the job for review.
         accounting=adapter.service.accounting
         assert accounting.apply(key,1,{'0':0},state='cancelled',
                                 source=accounting.job(key)['source'],basis='executed_gcode')=='applied'
+        assert lifecycle.history('a', [terminal])[0]['status']=='duplicate'
     return key, HistoryReview(adapter.service.accounting)
 
 
@@ -75,3 +75,13 @@ def test_cancelled_state_and_partial_debit_are_not_final_evidence(bench,fault):
     detail=review.detail(key)
     assert detail['can_review']
     assert detail['review_block']!='already_accounted'
+
+
+def test_empty_motion_without_executed_evidence_needs_review(bench):
+    store, catalog, fleet, adapter = bench
+    life = MotionLifecycle(adapter)
+    key = start(life, 'a', evidence(store))['job_key']
+    life.terminal('a', dict(evidence(store, length=0), terminal_state='cancelled'))
+    result = life.history('a', [dict(history('cancelled'), filament_used=0)])[0]
+    assert result['status'] == 'review'
+    assert not HistoryReview(adapter.service.accounting).detail(key)['debits']

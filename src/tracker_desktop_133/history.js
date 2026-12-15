@@ -9,18 +9,26 @@
  function spoolName(id,data,name,channels=[]){
   const spool=data.spools[id],label=node('span',undefined,'uid-spool-label');label.dataset.spool=id||'';
   if(channels.length)label.append(node('span',channels.map(c=>'T'+c).join(', ')+' ·','uid-spool-head'));
-  if(spool){
-   const dot=node('span',undefined,'spool-picker-dot');dot.setAttribute('aria-hidden','true');
-   if(validColor(spool.color))dot.style.backgroundColor=spool.color;else dot.classList.add('spool-picker-dot-unknown');
-   dot.title=validColor(spool.color)?text('Цвет ','Color ')+spool.color:text('Цвет не задан','Color not set');label.append(dot);
+  if(id){
+   const color=spool?.color,dot=node('span',undefined,'spool-picker-dot');
+   if(validColor(color)){
+    dot.style.backgroundColor=color;
+    dot.title=text('Цвет ','Color ','Farbe ','Колір ','Color ')+color;
+   }else{
+    dot.classList.add('spool-picker-dot-unknown');
+    dot.title=text('Цвет не задан','Color not set','Farbe nicht festgelegt','Колір не задано','Color sin definir');
+   }
+   dot.setAttribute('role','img');dot.setAttribute('aria-label',dot.title);label.append(dot);
   }
   label.append(node('span',name||spool?.name||id||'—'));return label;
  }
+ window.desktopHistorySpoolName=spoolName;
  const measured=d=>d.usage_proposal?.basis==='observed_motion_estimate';
  const usageCaption=d=>{
   if(d.usage_proposal?.basis==='last_motion_estimate')return text('Последнее измерение','Last measurement','Letzte Messung','Останнє вимірювання','Última medición');
   return measured(d)?text('Отслежено','Tracked','Erfasst','Відстежено','Registrado'):text('Оценка расхода','Estimated usage','Geschätzter Verbrauch','Оцінка витрат','Consumo estimado');
  };
+ el('latest-accounting').parentElement.classList.add('gd-latest-card');
  const base=renderHistory;
  const dialog=document.createElement('dialog');dialog.id='uid-history-dialog';dialog.className='inventory-dialog';document.body.append(dialog);
  let busy=false;
@@ -280,7 +288,28 @@
    content.append(row);
   }
  };
+ const corrections=node('details',undefined,'card');corrections.id='scale-history';
+ el('view-history').prepend(corrections);
+ let correctionSignature;
+ function showCorrections(items){
+  const signature=JSON.stringify([currentLang,items]);
+  if(signature===correctionSignature)return;
+  correctionSignature=signature;
+  corrections.hidden=!items.length;
+  corrections.replaceChildren();
+  if(!items.length)return;
+  corrections.append(node('summary',text('Корректировки по весам','Scale adjustments','Waagenkorrekturen','Коригування за вагою','Ajustes por pesaje')+' ('+items.length+')'));
+  for(const item of items){
+   const row=node('div');
+   const delta=(item.adjustment_mg>0?'+':'')+usageWeight(item.adjustment_mg);
+   row.append(node('strong',item.name+' · '+delta),
+    node('small',new Date(item.created_at*1000).toLocaleString(currentLang)+' · '+usageWeight(item.previous_mg)+' → '+usageWeight(item.remaining_mg)),
+    node('small',usageWeight(item.gross_mg)+' − '+usageWeight(item.tare_mg)+' = '+usageWeight(item.remaining_mg)));
+   corrections.append(row);
+  }
+ }
  renderHistory=function(data,force=false){
+  showCorrections(data.adjustments||[]);
   base(data,force);
   // The legacy panel only selected automatic motion/G-code records. The UID
   // ledger also contains manual, calculated and partial accounting.
@@ -288,12 +317,19 @@
   el('latest-heading').textContent=text('Последняя учтённая печать','Latest accounted print','Zuletzt erfasster Druck','Останній врахований друк','Última impresión contabilizada');
   const latest=Object.values(data.runs||{}).sort((a,b)=>b.start_time-a.start_time).find(r=>r.accounted_g>0);
   if(latest){
-   latestBox.append(node('strong',latest.filename));
-   for(const [id,grams] of Object.entries(latest.accounted_by_spool||{}))latestBox.append(node('p',(data.spools[id]?.name||id)+': '+displayGrams(grams)+' '+gramUnit(),'latest-amount'));
+   const summary=node('div',undefined,'latest-summary');
+   summary.append(node('span',latest.filename),node('strong',displayGrams(latest.accounted_g)+' '+gramUnit()));
+   latestBox.append(summary);
+   for(const [id,grams] of Object.entries(latest.accounted_by_spool||{})){
+    const row=node('p',undefined,'latest-amount');
+    row.append(spoolName(id,data),node('span',displayGrams(grams)+' '+gramUnit()));
+    latestBox.append(row);
+   }
    const label=latest.accounting_method==='legacy_import'?text('Перенесено из истории 1.x','Imported from 1.x history','Aus Verlauf 1.x übernommen','Перенесено з історії 1.x','Importado del historial 1.x'):latest.accounting_method==='manual_review'?text('Подтверждено вручную','Confirmed manually','Manuell bestätigt','Підтверджено вручну','Confirmado manualmente'):latest.accounting_method==='motion_estimate'?text('Оценка по движению','Motion estimate','Bewegungsschätzung','Оцінка за рухом','Estimación por movimiento'):text('Расчёт по сохранённому плану и истории','Estimate from saved plan and history','Berechnung aus gespeichertem Plan und Verlauf','Розрахунок за збереженим планом та історією','Cálculo del plan guardado y el historial');
-   latestBox.append(node('p',label,'subtitle'));
+   const footer=node('div',undefined,'latest-footer');
+   footer.append(node('p',label,'subtitle'),historyButton(labels.expand(),()=>open(latest.job_key,data)));
    if(latest.status!=='committed')latestBox.append(node('p',text('Частичный учёт — требуется проверка','Partial accounting — review required','Teilweise erfasst — Prüfung erforderlich','Частковий облік — потрібна перевірка','Contabilización parcial — requiere revisión'),'subtitle'));
-   latestBox.append(historyButton(labels.expand(),()=>open(latest.job_key,data)));
+   latestBox.append(footer);
   }else latestBox.append(node('p',text('Учтённых печатей пока нет.','No accounted prints yet.','Noch keine erfassten Drucke.','Врахованих друків поки немає.','Todavía no hay impresiones contabilizadas.'),'subtitle'));
   const runs=Object.values(data.runs||{}).sort((a,b)=>b.start_time-a.start_time).slice(0,20);
   const rows=[...document.querySelectorAll('#history-content .history-row')];
@@ -335,8 +371,6 @@
  #review-content .uid-review-amount{font-size:13px;color:#c7d3e3}
  #review-content .uid-review-row button{flex-shrink:0;max-width:42%}
  #review-content>.subtitle{font-size:13px;line-height:1.6;margin-bottom:20px;color:#a6b5ca}
- #latest-accounting .latest-amount{margin:6px 0}
- #latest-accounting>button{margin-top:12px}
  @media(max-width:740px){#uid-history-dialog{padding:18px}.uid-history-heading{flex-wrap:wrap}#review-content .uid-review-row{flex-wrap:wrap;gap:12px}#review-content .uid-review-row button{max-width:100%}}
  `;document.body.append(style);
 })();

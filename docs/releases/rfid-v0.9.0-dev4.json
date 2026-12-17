@@ -1,0 +1,42 @@
+{
+  "tag": "rfid-v0.9.0-dev4",
+  "status": "preview",
+  "firmware": "2.2.0.262_20261207151246",
+  "tested_module_manifest_sha256": "585a44cd987127cf070232f9b4c2948869dc861babcec68bfbe18f7c76e44a82",
+  "module_version": "0.9.0-dev4-dual-lab",
+  "desktop_client": "v2.2.7",
+  "physical_test": {
+    "date": "2026-12-17",
+    "printers": 1,
+    "installation_host": "macOS",
+    "normal_reboots": 1,
+    "stock_files_matched": 16,
+    "fallback": false,
+    "wifi": true,
+    "menu": true,
+    "colors_retained": true,
+    "positions": [
+      "opentag",
+      "absent",
+      "absent",
+      "snapmaker-native"
+    ],
+    "websocket_sessions": 2,
+    "idle_channel_checks": 16,
+    "errors": 0,
+    "aborted": 0
+  },
+  "offline": {
+    "tests_passed_220": 131,
+    "tests_passed_212": 131,
+    "rollback": true
+  },
+  "unverified_on_220": [
+    "four simultaneous tags",
+    "printing",
+    "Windows installation and GUI",
+    "physical rollback",
+    "USB recovery",
+    "future OTA"
+  ]
+}

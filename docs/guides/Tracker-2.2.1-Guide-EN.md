@@ -1,6 +1,6 @@
 # Tracker 2.2.1: spools, RFID and multiple printers
 
-[Install and remove the module](RFID-U1-Install-Rollback-EN.md) · [USB emergency recovery](U1-stock-USB-recovery-EN.md)
+[U1 2.2.0 RFID preview](RFID-U1-2.2.0-EN.md) · [Install and remove the module on 2.1.2](RFID-U1-Install-Rollback-EN.md) · [USB emergency recovery for 2.1.2](U1-stock-USB-recovery-EN.md)
 
 **Documentation prepared for Tracker 2.2.1.** Desktop and printer firmware version numbers are independent. Screenshots show the release preparation on an isolated simulator; example names, UIDs, holders and balances are not values you must reproduce. Download availability is determined by the published release assets.
 

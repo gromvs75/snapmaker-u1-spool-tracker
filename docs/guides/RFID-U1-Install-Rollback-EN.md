@@ -1,5 +1,7 @@
 # RFID on original U1 firmware: installation, disabling and full rollback
 
+> This guide applies to U1 2.1.2 only. For stable 2.2.0, use the [separate preview and guide](RFID-U1-2.2.0-EN.md).
+
 [User guide](Tracker-2.2.1-Guide-EN.md) · [Recovery without menu or SSH](U1-stock-USB-recovery-EN.md)
 
 The module package accompanies **Tracker 2.2.1**. Download it from the matching release assets when available; the presence of this guide does not establish publication. Its unchanged module was physically tested on original U1 firmware **2.1.2.159_20261110113009**: installation, tag reading, assignment on feeding, full rollback and reinstallation. This does not establish compatibility with other firmware. Installation from Windows onto a physical U1 has not been separately verified.

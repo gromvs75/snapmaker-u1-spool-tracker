@@ -1,5 +1,7 @@
 # Recovering a Snapmaker U1 by USB when the menu and SSH are unavailable
 
+> This recovery kit is for 2.1.2 only. Do not use it on U1 2.2.0.
+
 Translations are included in the downloadable documentation bundle.
 
 This procedure reinstalls **original Snapmaker firmware** without opening the

@@ -1,4 +1,8 @@
-# Tracker 2.2.1 documentation
+# Tracker documentation
+
+- [RFID preview for stable U1 2.2.0](guides/RFID-U1-2.2.0-EN.md) · [Release notes](releases/rfid-v0.9.0-dev4.md)
+
+## Tracker 2.2.1 and U1 2.1.2
 
 - [Illustrated user guide, including Snapmaker Orca plate numbers](guides/Tracker-2.2.1-Guide-EN.md)
 - [RFID installation, disabling and full rollback on original U1 firmware](guides/RFID-U1-Install-Rollback-EN.md)

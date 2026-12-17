@@ -13,9 +13,11 @@ Track filament, spool balances and print history across multiple Snapmaker U1 pr
 > [!IMPORTANT]
 > Choose the module for your **exact stock firmware**. Tracker 2.2.7 for Mac and Windows does not install anything on your printer.
 >
-> **Stable 2.2.0.262** has a [separate RFID preview](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/rfid-v0.9.0-dev4). Installation, one reboot and automatic reading were checked on one U1. Full rollback was tested offline. USB recovery for 2.2.0 remains unverified. Read the [installation and recovery guide](docs/guides/RFID-U1-2.2.0-EN.md) first.
+> **Snapmaker U1 Stable Firmware 2.2.0.262**<br>
+> Use the [RFID module preview](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/rfid-v0.9.0-dev4). Installation, one reboot and automatic reading were checked on one U1. Full rollback was tested offline. USB recovery for 2.2.0 remains unverified. Read the [installation and recovery guide](docs/guides/RFID-U1-2.2.0-EN.md) first.
 >
-> **Stable 2.1.2.159** keeps its existing module and USB recovery kit. Do not use either on 2.2.0.
+> **Snapmaker U1 Stable Firmware 2.1.2.159**<br>
+> Keep the existing RFID module and USB recovery kit. Do not use either on 2.2.0.
 
 ## Downloads
 
@@ -23,8 +25,8 @@ Track filament, spool balances and print history across multiple Snapmaker U1 pr
 | --- | --- |
 | [Mac — Apple Silicon (arm64)](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.7/Snapmaker-Tracker-2.2.7-Mac-arm64.zip) | Tracker application |
 | [Windows — x64](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.7/Snapmaker-Tracker-2.2.7-Windows-x64.zip) | Tracker application; extract the entire folder, including `_internal` |
-| **[RFID for U1 2.2.0.262 · preview](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/rfid-v0.9.0-dev4/Tracker-RFID-U1-0.9.0-dev4-FW2.2.0.zip)** | [Checksums and verification](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/rfid-v0.9.0-dev4) · [English guide](docs/guides/RFID-U1-2.2.0-EN.md) · [Инструкция на русском](docs/guides/RFID-U1-2.2.0-RU.md) |
-| **[RFID for U1 2.1.2.159](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/Tracker-RFID-U1-2.2.1.zip)** | Module, installation tools, full rollback tools and manuals |
+| **[RFID Preview for Snapmaker U1 Stable Firmware 2.2.0.262](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/rfid-v0.9.0-dev4/Tracker-RFID-U1-0.9.0-dev4-FW2.2.0.zip)** | [Checksums and verification](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/tag/rfid-v0.9.0-dev4) · [English guide](docs/guides/RFID-U1-2.2.0-EN.md) · [Инструкция на русском](docs/guides/RFID-U1-2.2.0-RU.md) |
+| **[RFID for Snapmaker U1 Stable Firmware 2.1.2.159](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/Tracker-RFID-U1-2.2.1.zip)** | Module, installation tools, full rollback tools and manuals |
 | [Illustrated documentation](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/Tracker-2.2.1-Documentation.zip) | User guide and 2.1.2 installation and recovery guides. Open `index.html` |
 | **[USB recovery kit for 2.1.2.159 only](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.1/U1-Stock-Recovery-2.1.2.159.zip)** | Log export, disabled recovery request, firmware checker and instructions |
 | [Tracker SHA-256 checksums](https://github.com/gromvs75/snapmaker-u1-spool-tracker/releases/download/v2.2.7/SHA256SUMS.txt) | Verify the Mac and Windows ZIPs |
